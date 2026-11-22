@@ -1,7 +1,7 @@
 ## Interface: 11509
 ## Title: MoveMyBags.Kuro
 ## Notes: Drag open bag windows anywhere, combined or separate. Nothing to configure; a few things you can.
-## Version: @project-version@
+## Version: v2026.11.22.1619
 ## Author: steveweed79 (fork: Kuro)
 ## SavedVariables: MoveMyBagsKuroDB
 ## SavedVariablesPerCharacter: MoveMyBagsKuroCharDB
