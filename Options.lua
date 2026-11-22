@@ -28,7 +28,7 @@ local api = ns.api
 local PREFIX = "|cff33ff99MoveMyBags.Kuro|r: "
 local COMMAND = "|cffffff78%s|r"
 
-local PROJECT_URL = "https://github.com/WoWAddons-Kuro/MoveMyBags"
+local PROJECT_URL = "https://github.com/WoWAddons-Kuro/MoveMyBags.Kuro"
 
 -- A popup whose edit box holds the project URL, selected, so Ctrl+C copies
 -- it. The text is pinned: typing over it puts the URL straight back.
