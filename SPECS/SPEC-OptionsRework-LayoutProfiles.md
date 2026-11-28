@@ -164,10 +164,15 @@ MoveMyBags.Kuro                                   (GameFontNormalLarge)
 
 ## Milestones
 
-- [ ] M1 `Core\LayoutProfile.lua` + Storage v3 + migration + runtime profile switch; `/mmbk status` shows the profile. Play-test: positions follow the Edit Mode layout dropdown; old positions landed in the first profile.
-- [ ] M2 Enable switch at load + `core.Request` gate + EditMode gate + keybind/compartment message.
-- [ ] M3 `Options.lua` rewrite (canvas, Enable, Lock, Layout Profile card, Behaviour, Reset, reload banner); remove dead features from Commands/EditMode/Locales; TOCs.
-- [ ] M4 README + commit after owner confirms in game.
+- [x] M1 `Core\LayoutProfile.lua` + Storage v3 + migration + runtime profile switch; `/mmbk status` shows the profile.
+- [x] M2 Enable switch at load + `core.Request` gate + EditMode gate + keybind/compartment message.
+- [x] M3 `Options.lua` rewrite (canvas, Enable, Lock, Layout Profile card, Behaviour, Reset, reload banner); dead features removed from Commands/EditMode/Locales; TOCs.
+- [x] M4 README; committed `3269e9e` after owner confirmed in game (2026-11-28).
+
+## Follow-ups shipped the same day
+
+- **Use combined bags (Blizzard setting)** -- WoW Forever only (`WOW_PROJECT_ID == WOW_PROJECT_CAMELOT`), third checkbox under Lock. Mirrors the `combinedBags` CVar via `GetCVarBool`/`SetCVar`; re-reads on `USE_COMBINED_BAGS_CHANGED`. In `3269e9e`.
+- `snap` option renamed **"Windows magnetize together while dragging (when unlocked)"** (was "Connect windows while dragging"); behaviour unchanged. Commit `6c9c7fa`.
 
 ## Open questions
 
