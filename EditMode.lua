@@ -37,7 +37,7 @@ local FALLBACK_WIDTH = 178
 local FALLBACK_HEIGHT = 110
 
 local function Enabled()
-    return lib ~= nil and api.Option("editmode")
+    return lib ~= nil and api.Enabled() and api.Option("editmode")
 end
 
 local function Label(key)
@@ -165,23 +165,6 @@ local function OnExit()
     end
 end
 
--- An Edit Mode layout with the same name as one of ours brings ours in with
--- it. Opt-in, because the library fires this at login too: a player who names
--- a layout after an Edit Mode layout is asking for the bags to be reset to
--- that snapshot every time it becomes active, which is the feature, and a
--- surprise to anyone who did not ask for it.
-local function OnLayout(layoutName)
-    if not Enabled() or not api.Flag("followlayouts") or type(layoutName) ~= "string" then
-        return
-    end
-    for _, name in ipairs(api.LayoutNames()) do
-        if name == layoutName then
-            api.LoadLayout(name)
-            return
-        end
-    end
-end
-
 local function Setup()
     if lib then
         return
@@ -194,7 +177,6 @@ local function Setup()
     lib = found
     lib:RegisterCallback("enter", OnEnter)
     lib:RegisterCallback("exit", OnExit)
-    lib:RegisterCallback("layout", OnLayout)
 end
 
 -- For /mmbk status.

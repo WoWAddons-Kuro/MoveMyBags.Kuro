@@ -1,25 +1,17 @@
--- MoveMyBags.Kuro -- the product surface: the Settings panel category, the
+-- MoveMyBags.Kuro -- the product surface: the Settings panel page, the
 -- keybinding, and the addon-compartment entry.
 --
--- Everything here is optional to the addon working. The defaults match what
--- the addon did before any of this existed, so a player who never opens the
--- panel gets the zero-config behaviour, and a client without the Settings API
--- gets the addon without a panel rather than an error.
+-- The page is a canvas (Settings.RegisterCanvasLayoutCategory) in the GotJunk
+-- style -- our own scroll frame, Section / Check helpers -- rather than
+-- Blizzard's vertical layout, whose checkbox template clips long labels to
+-- '...'. SPECS/SPEC-OptionsRework-LayoutProfiles.md. A client without the
+-- Settings API falls back to InterfaceOptions_AddCategory; everything the
+-- page controls is also a slash command.
 --
--- Verified against Blizzard's 12.1.0 (build 69933) UI source:
---
---   * Settings.RegisterAddOnSetting(category, variable, variableKey,
---     variableTbl, variableType, name, defaultValue) writes straight to the
---     saved-variable table and default-initialises the key if it is nil
---     (Blizzard_Settings_Shared/Blizzard_ImplementationReadme.lua).
---   * setting:SetValueChangedCallback(fn) is how a change is applied.
---   * A button in a vertical layout is CreateSettingsButtonInitializer plus
---     layout:AddInitializer (Blizzard_SettingControls.lua).
---   * The addon compartment calls the global named by AddonCompartmentFunc
---     with (addonName, buttonName), and the OnEnter/OnLeave globals with
---     (addonName, button) (Blizzard_Minimap/Mainline/AddonCompartment.lua).
---   * A Bindings.xml entry's category attribute names a global string for its
---     header (Blizzard_PingUI/Bindings.xml).
+-- The Enable switch cannot be applied in place (hooksecurefunc has no undo),
+-- so toggling it shows a red banner at the bottom of the page with a Reload
+-- UI button, and closing Settings with it pending reloads (the
+-- VelocityFrameStyle pattern).
 
 local ADDON, ns = ...
 local L = ns.L
@@ -27,37 +19,6 @@ local api = ns.api
 
 local PREFIX = "|cff33ff99MoveMyBags.Kuro|r: "
 local COMMAND = "|cffffff78%s|r"
-
-local PROJECT_URL = "https://github.com/WoWAddons-Kuro/MoveMyBags.Kuro"
-
--- A popup whose edit box holds the project URL, selected, so Ctrl+C copies
--- it. The text is pinned: typing over it puts the URL straight back.
-if StaticPopupDialogs then
-    StaticPopupDialogs["MOVEMYBAGSKURO_PROJECT_URL"] = {
-        text = "MoveMyBags.Kuro -- " .. (ns.L["Press Ctrl+C to copy the project URL"]),
-        button1 = CLOSE or "Close",
-        hasEditBox = true,
-        editBoxWidth = 360,
-        OnShow = function(self)
-            local box = self.editBox or self.EditBox
-            box:SetText(PROJECT_URL)
-            box:HighlightText()
-            box:SetFocus()
-        end,
-        EditBoxOnTextChanged = function(box)
-            if box:GetText() ~= PROJECT_URL then
-                box:SetText(PROJECT_URL)
-                box:HighlightText()
-            end
-        end,
-        EditBoxOnEscapePressed = function(box) box:GetParent():Hide() end,
-        EditBoxOnEnterPressed = function(box) box:GetParent():Hide() end,
-        timeout = 0,
-        whileDead = true,
-        hideOnEscape = true,
-        preferredIndex = 3,
-    }
-end
 
 local function Print(msg)
     print(PREFIX .. msg)
@@ -76,144 +37,259 @@ function MoveMyBagsKuro_ToggleLock()
     if not api.IsReady() then
         return
     end
+    if not api.Enabled() then
+        Print(L["MoveMyBags.Kuro is disabled; enable it in the options."])
+        return
+    end
     local locked = api.SetLocked(not api.IsLocked())
     if locked then
         Print(L["bags locked. %s to move them again."]:format(COMMAND:format("/mmbk unlock")))
     else
         Print(L["bags unlocked."])
     end
+    if ns.RefreshOptions then
+        ns.RefreshOptions()
+    end
 end
 
 --------------------------------------------------------------------------
--- settings panel
+-- settings page
 --------------------------------------------------------------------------
 
-local category
+local optionsFrame, optionsCategory
+local widgets = {}          -- everything with an .Update, refreshed on show
+local reloadNeeded = false
+local reloadBanner
 
--- The Settings API arrived in 10.0 and gained these signatures in 11.0.2. An
--- older client, or one where Blizzard_Settings_Shared has not loaded, simply
--- gets no panel: everything the panel controls is also a slash command.
-local function HaveSettingsAPI()
-    return type(Settings) == "table"
-        and type(Settings.RegisterVerticalLayoutCategory) == "function"
-        and type(Settings.RegisterAddOnSetting) == "function"
-        and type(Settings.CreateCheckbox) == "function"
-        and type(Settings.RegisterAddOnCategory) == "function"
+local function RefreshAll()
+    for _, w in ipairs(widgets) do
+        if w.Update then w:Update() end
+    end
+    if reloadBanner then reloadBanner:SetShown(reloadNeeded) end
+end
+ns.RefreshOptions = RefreshAll
+
+local function RequestReload()
+    reloadNeeded = true
+    if reloadBanner then reloadBanner:Show() end
 end
 
-local function AddCheckbox(variableKey, name, tooltip, default, onChanged)
-    local setting = Settings.RegisterAddOnSetting(category, "MoveMyBagsKuro_" .. variableKey:upper(),
-        variableKey, MoveMyBagsKuroDB, Settings.VarType.Boolean, name, default)
-    if onChanged then
-        setting:SetValueChangedCallback(function(_, value)
-            onChanged(value)
-        end)
-    end
-    Settings.CreateCheckbox(category, setting, tooltip)
-    return setting
+if StaticPopupDialogs then
+    StaticPopupDialogs["MOVEMYBAGSKURO_CLEAR_ALL"] = {
+        text = L["Clear ALL MoveMyBags.Kuro data?\n\nEvery saved bag position in every layout profile and every setting is removed, the addon is disabled, and the UI reloads."],
+        button1 = L["Clear and disable"],
+        button2 = CANCEL or "Cancel",
+        OnAccept = function()
+            MoveMyBagsKuroDB = { enabled = false }
+            MoveMyBagsKuroCharDB = nil
+            ReloadUI()
+        end,
+        timeout = 0,
+        whileDead = true,
+        hideOnEscape = true,
+        showAlert = true,
+        preferredIndex = 3,
+    }
 end
 
--- Runs once the database exists; the settings write straight into it.
-local function RegisterSettings()
-    if category or not HaveSettingsAPI() then
-        return
+local function CreateOptions()
+    if optionsFrame then return end
+    optionsFrame = CreateFrame("Frame", "MoveMyBagsKuroOptions", UIParent)
+    optionsFrame.name = "MoveMyBags.Kuro"
+    optionsFrame:Hide()
+
+    local scroll = CreateFrame("ScrollFrame", "MoveMyBagsKuroOptionsScroll", optionsFrame, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 0, -4); scroll:SetPoint("BOTTOMRIGHT", -28, 4)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(620, 900)
+    scroll:SetScrollChild(content)
+    scroll:SetScript("OnSizeChanged", function(_, w) content:SetWidth(math.max(620, w)) end)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local max = self:GetVerticalScrollRange()
+        self:SetVerticalScroll(math.max(0, math.min(max, self:GetVerticalScroll() - delta * 40)))
+    end)
+
+    local title = content:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16); title:SetText("MoveMyBags.Kuro")
+    local sub = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6); sub:SetWidth(560); sub:SetJustifyH("LEFT")
+    sub:SetText(L["Drag World of Warcraft's bag windows anywhere -- the separate ones and the combined one -- and they stay there. Positions are kept per Edit Mode layout. Drag a window by its frame, Shift-drag its title bar or bag icon, Shift-right-click one to put it back. Windows are locked by default: arrange them in Edit Mode, or untick the lock to drag them directly."])
+
+    local BOX_W, PAD = 580, 10
+    local last, lastDy = sub, -14
+    local function Place(w, dy, dx) w:SetPoint("TOPLEFT", last, "BOTTOMLEFT", dx or 0, dy or lastDy); last = w; lastDy = -6 end
+
+    -- Check(parent, label, tip, getter, setter): full-width label, never clipped.
+    local function Check(parent, label, tip, getter, setter)
+        local cb = CreateFrame("CheckButton", nil, parent, "InterfaceOptionsCheckButtonTemplate")
+        cb.Text:SetText(label)
+        cb.tooltipText = tip
+        cb:SetScript("OnClick", function(self) setter(self:GetChecked() and true or false) end)
+        cb.Update = function(self) self:SetChecked(getter() and true or false) end
+        widgets[#widgets + 1] = cb
+        return cb
     end
 
-    local layout
-    category, layout = Settings.RegisterVerticalLayoutCategory("MoveMyBags.Kuro")
+    local function Button(parent, text, width, onClick)
+        local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+        b:SetSize(width, 22); b:SetText(text); b:SetScript("OnClick", onClick)
+        return b
+    end
 
-    -- Kuro: the lock and Follow layouts default to on, so the bags are
-    -- arranged in Edit Mode and nowhere else unless the player opts out; the
-    -- behaviour toggles default to on as they always did, and only the
-    -- per-character flag defaults to off. All are plain booleans, written
-    -- here and read by the core on every pass: in MoveMyBagsKuroDB, except
-    -- the per-character flag.
-    AddCheckbox("locked", L["Lock bag windows"],
+    local function Note(parent, text)
+        local fs = parent:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+        fs:SetWidth(BOX_W - 2 * PAD - 8); fs:SetJustifyH("LEFT"); fs:SetText(text)
+        return fs
+    end
+
+    local function Section(header)
+        local box = CreateFrame("Frame", nil, content, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        box:SetWidth(BOX_W)
+        if box.SetBackdrop then
+            box:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+            box:SetBackdropColor(0, 0, 0, 0.25); box:SetBackdropBorderColor(0.6, 0.6, 0.6, 0.6)
+        end
+        local h = box:CreateFontString(nil, "ARTWORK", "GameFontNormal"); h:SetPoint("TOPLEFT", PAD, -PAD); h:SetText(header)
+        box.inner_last, box.inner_h = h, PAD + 14
+        function box:Add(w, height, dy, dx)
+            dy = dy or -6
+            w:SetPoint("TOPLEFT", self.inner_last, "BOTTOMLEFT", dx or 0, dy)
+            self.inner_last, self.inner_h = w, self.inner_h - dy + height
+            return w
+        end
+        function box:Finish() self:SetHeight(self.inner_h + PAD) end
+        Place(box, -14)
+        return box
+    end
+
+    -- Headline switches ------------------------------------------------------
+    Place(Check(content, L["Enable MoveMyBags.Kuro"],
+        L["Untick to hand the bag windows back to Blizzard entirely. Saved positions are kept. Takes effect after the interface reloads (a Reload button appears at the bottom of the page, and the UI reloads when you close Settings)."],
+        api.Enabled, function(v) api.SetEnabled(v); RequestReload() end), -14)
+    Place(Check(content, L["Lock bag windows"],
         L["Stops bag windows being dragged. Saved positions still apply, and the resets still work."],
-        Settings.Default.True, function(value)
-            api.SetLocked(value)
-        end)
-    AddCheckbox("snap", L["Connect windows while dragging"],
+        api.IsLocked, function(v) api.SetLocked(v) end))
+
+    -- A mirror of Blizzard's own "Use combined bags" setting (the combinedBags
+    -- CVar; its container code reacts via USE_COMBINED_BAGS_CHANGED), here so
+    -- the two bag modes can be switched from the same page their positions
+    -- are kept on. WoW Forever only (owner 2026-11-28): the switch lives in a
+    -- different menu there, and the other clients have Blizzard's within reach.
+    local IsForever = WOW_PROJECT_ID ~= nil and WOW_PROJECT_CAMELOT ~= nil and WOW_PROJECT_ID == WOW_PROJECT_CAMELOT
+    local haveCVar = C_CVar and C_CVar.GetCVar and C_CVar.GetCVar("combinedBags") ~= nil
+    if IsForever and haveCVar then
+        local mirror = Check(content, L["Use combined bags (Blizzard setting)"],
+            L["The same switch as Blizzard's: one window for every bag instead of one window per bag. Changes the game's own setting."],
+            function() return GetCVarBool("combinedBags") end,
+            function(v) SetCVar("combinedBags", v and "1" or "0") end)
+        -- Blizzard's bag menu can flip it too; keep the box honest while shown.
+        mirror:RegisterEvent("USE_COMBINED_BAGS_CHANGED")
+        mirror:SetScript("OnEvent", function(self) self:Update() end)
+        Place(mirror)
+    end
+
+    -- Layout Profile -------------------------------------------------------------
+    local lp = Section(L["Layout Profile"])
+    local lpStatus = Note(lp, "")
+    lpStatus.Update = function(self)
+        local name = tostring(api.ProfileName())
+        local pending = api.ProfileResolved() and "" or ("  |cff808080" .. L["(not yet reported by Edit Mode)"] .. "|r")
+        self:SetText(L["Layout:"] .. " |cffffffff" .. name .. "|r" .. pending)
+    end
+    widgets[#widgets + 1] = lpStatus
+    lp:Add(lpStatus, 14, -8, 4)
+    lp:Add(Note(lp, L["Bag positions are stored per Edit Mode layout. Switch layouts in Edit Mode and the bags follow; a new layout starts from a copy of the one it was created from."]), 28, -6, 4)
+    lp:Add(Button(lp, L["Open Edit Mode"], 160, function() api.OpenEditMode() end), 22, -8, 4)
+    lp:Finish()
+
+    -- Behaviour ------------------------------------------------------------------
+    local bh = Section(L["Behaviour"])
+    local function Behaviour(key, label, tip, dy)
+        bh:Add(Check(bh, label, tip,
+            function() return api.Option(key) end,
+            function(v) MoveMyBagsKuroDB[key] = v; api.Request() end), 26, dy)
+    end
+    Behaviour("snap", L["Connect windows while dragging"],
         L["A window you drag clicks flush against its neighbours and slides around them instead of over them. "
-            .. "Off, it goes exactly where the cursor puts it."],
-        Settings.Default.True, function()
-            api.Request()
-        end)
-    AddCheckbox("compact", L["Close the hole a moved bag leaves"],
+            .. "Off, it goes exactly where the cursor puts it."], -10)
+    Behaviour("compact", L["Close the hole a moved bag leaves"],
         L["The column closes up around a bag you drag out of it, and re-opens when you put it back. "
-            .. "Off, Blizzard's column is left exactly as it is."],
-        Settings.Default.True, function()
-            api.Request()
-        end)
-    AddCheckbox("layers", L["Keep the window you are using in front"],
+            .. "Off, Blizzard's column is left exactly as it is."])
+    Behaviour("layers", L["Keep the window you are using in front"],
         L["Each window sits on its own layer, and the one you pick up or click comes to the front. "
-            .. "Off, the windows are drawn in whatever order the client has them."],
-        Settings.Default.True, function()
-            api.Request()
-        end)
-    AddCheckbox("contexts", L["Separate arrangements at the bank and at a merchant"],
+            .. "Off, the windows are drawn in whatever order the client has them."])
+    Behaviour("contexts", L["Separate arrangements at the bank and at a merchant"],
         L["Blizzard lays the bags out differently beside the bank, and both the bank and a merchant open every bag. "
             .. "On, each place remembers its own arrangement once you move a bag there, and follows your usual one "
-            .. "until you do. Off, one arrangement is used everywhere."],
-        Settings.Default.True, function()
-            api.Request()
-        end)
-
-    AddCheckbox("editmode", L["Show the bag windows in Edit Mode"],
+            .. "until you do. Off, one arrangement is used everywhere."])
+    Behaviour("editmode", L["Show the bag windows in Edit Mode"],
         L["A placeholder for each bag appears in Edit Mode, at the bag's position, and can be dragged like any other "
-            .. "part of the UI. Off, Edit Mode leaves the bags alone."],
-        Settings.Default.True, function()
-            api.Request()
-        end)
-    local followDefault = false
-    local follow = Settings.RegisterAddOnSetting(category, "MoveMyBagsKuro_FOLLOWLAYOUTS", "followlayouts",
-        MoveMyBagsKuroDB, Settings.VarType.Boolean, L["Follow Edit Mode layouts"], followDefault)
-    Settings.CreateCheckbox(category, follow,
-        L["When an Edit Mode layout becomes active, including at login, a MoveMyBags.Kuro layout with the same name is "
-            .. "loaded. Save one with /mmbk save <name>. Off, Edit Mode layouts and bag arrangements are "
-            .. "unrelated."])
+            .. "part of the UI. Off, Edit Mode leaves the bags alone."])
+    bh:Finish()
 
-    -- Per character, so it lives in the per-character saved variables.
-    local own = Settings.RegisterAddOnSetting(category, "MoveMyBagsKuro_OWN", "own", MoveMyBagsKuroCharDB,
-        Settings.VarType.Boolean, L["This character keeps its own arrangement"], Settings.Default.False)
-    own:SetValueChangedCallback(function(_, value)
-        api.SetOwn(value)
+    -- Reset ----------------------------------------------------------------------
+    local rs = Section(L["Reset"])
+    local row = CreateFrame("Frame", nil, rs); row:SetSize(BOX_W - 2 * PAD, 22)
+    local resetProfile = Button(row, L["Reset this profile"], 170, function()
+        api.ResetAll()
+        Print(L["all bag positions reset for layout profile '%s'."]:format(tostring(api.ProfileName())))
     end)
-    Settings.CreateCheckbox(category, own,
-        L["Starts from a copy of the account-wide arrangement, and from then on this character's bags are arranged "
-            .. "on their own. Off, the account-wide arrangement is used; this character's is kept for next time."])
+    resetProfile:SetPoint("LEFT", 4, 0)
+    local clearAll = Button(row, L["Clear all data and disable..."], 200, function()
+        if StaticPopup_Show then StaticPopup_Show("MOVEMYBAGSKURO_CLEAR_ALL") end
+    end)
+    clearAll:SetPoint("LEFT", resetProfile, "RIGHT", 8, 0)
+    rs:Add(row, 22, -10)
+    rs:Add(Note(rs, L["Reset this profile puts every bag window back on Blizzard's slot, in every context and both bag modes, for the active layout profile only. Clear all data removes every profile and every setting, disables the addon and reloads."]), 28, -6, 4)
+    rs:Finish()
 
-    if type(CreateSettingsButtonInitializer) == "function" and layout and layout.AddInitializer then
-        local addSearchTags = true
-        layout:AddInitializer(CreateSettingsButtonInitializer(L["Reset positions"],
-            L["Put every bag window back"], function()
-                api.ResetAll()
-                Print(L["all bag positions reset, in every context."])
-            end,
-            L["Every window returns to Blizzard's own slot, in every context and both bag modes. "
-                .. "Shift-right-click a window to put just that one back."],
-            addSearchTags))
+    -- Reload banner, pinned to the page bottom, over the scroll frame.
+    reloadBanner = CreateFrame("Frame", nil, optionsFrame)
+    reloadBanner:SetHeight(44)
+    reloadBanner:SetPoint("BOTTOMLEFT", optionsFrame, "BOTTOMLEFT", 0, 0)
+    reloadBanner:SetPoint("BOTTOMRIGHT", optionsFrame, "BOTTOMRIGHT", 0, 0)
+    reloadBanner:SetFrameLevel(optionsFrame:GetFrameLevel() + 20)
+    local bg = reloadBanner:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.6, 0.1, 0.1, 0.85)
+    local msg = reloadBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); msg:SetPoint("LEFT", 16, 0)
+    msg:SetText(L["MoveMyBags.Kuro was enabled or disabled. The interface needs to reload for it to take effect."])
+    local reloadBtn = Button(reloadBanner, L["Reload UI"], 120, function() ReloadUI() end)
+    reloadBtn:SetPoint("RIGHT", -16, 0)
+    reloadBanner:Hide()
+    -- OnHide fires when Settings closes AND when switching category; only the
+    -- former reloads. Checked a frame later, because a category switch hides
+    -- this page before the next one shows.
+    optionsFrame:HookScript("OnHide", function()
+        if not reloadNeeded then return end
+        C_Timer.After(0, function()
+            if reloadNeeded and not (SettingsPanel and SettingsPanel:IsShown())
+                and not (InterfaceOptionsFrame and InterfaceOptionsFrame:IsShown()) then
+                ReloadUI()
+            end
+        end)
+    end)
 
-        -- The project page. Settings has no link control, so the button opens
-        -- a popup with the URL selected in an edit box, ready for Ctrl+C.
-        layout:AddInitializer(CreateSettingsButtonInitializer(L["Project page"],
-            L["Copy GitHub URL"], function()
-                if StaticPopup_Show then
-                    StaticPopup_Show("MOVEMYBAGSKURO_PROJECT_URL")
-                else
-                    Print(PROJECT_URL)
-                end
-            end,
-            PROJECT_URL,
-            addSearchTags))
+    optionsFrame:SetScript("OnShow", function()
+        RefreshAll()
+        local top, bottom = content:GetTop(), last:GetBottom()
+        if top and bottom then content:SetHeight(top - bottom + 60) end
+    end)
+
+    if Settings and Settings.RegisterCanvasLayoutCategory then
+        optionsCategory = Settings.RegisterCanvasLayoutCategory(optionsFrame, "MoveMyBags.Kuro")
+        Settings.RegisterAddOnCategory(optionsCategory)
+    elseif InterfaceOptions_AddCategory then
+        InterfaceOptions_AddCategory(optionsFrame)
     end
-
-    Settings.RegisterAddOnCategory(category)
 end
 
 local function OpenSettings()
-    if category and Settings and Settings.OpenToCategory then
-        Settings.OpenToCategory(category:GetID())
+    if optionsCategory and Settings and Settings.OpenToCategory then
+        Settings.OpenToCategory(optionsCategory:GetID())
+        return true
+    elseif optionsFrame and InterfaceOptionsFrame_OpenToCategory then
+        InterfaceOptionsFrame_OpenToCategory(optionsFrame)
+        InterfaceOptionsFrame_OpenToCategory(optionsFrame)
         return true
     end
     Print(L["options are not available on this client."])
@@ -224,7 +300,7 @@ ns.OpenSettings = OpenSettings
 
 -- The core calls this after it has built the database on ADDON_LOADED. Both
 -- files are loaded by then, whichever order the events arrive in.
-ns.OnDatabaseReady = RegisterSettings
+ns.OnDatabaseReady = CreateOptions
 
 --------------------------------------------------------------------------
 -- addon compartment
@@ -244,7 +320,9 @@ function MoveMyBagsKuro_OnCompartmentEnter(_, button)
     end
     GameTooltip:SetOwner(button, "ANCHOR_LEFT")
     GameTooltip:SetText("MoveMyBags.Kuro")
-    if api.IsReady() then
+    if not api.Enabled() then
+        GameTooltip:AddLine(L["Disabled"], 1, 0.3, 0.3)
+    elseif api.IsReady() then
         GameTooltip:AddLine(api.IsLocked() and L["Windows are locked"] or L["Windows are unlocked"], 1, 1, 1)
     end
     GameTooltip:AddLine(L["Left-click: options. Right-click: lock or unlock."], 0.8, 0.8, 0.8, true)

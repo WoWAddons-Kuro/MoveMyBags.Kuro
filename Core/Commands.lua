@@ -16,11 +16,9 @@ local SelectContext = core.SelectContext
 local Contexts = core.Contexts
 local ContextIsOwn = core.ContextIsOwn
 local Locked = core.Locked
-local LayoutNames = core.LayoutNames
 local COMMAND = core.COMMAND
 local COMBINED_KEY = core.COMBINED_KEY
 local CONTEXT_DEFAULT = core.CONTEXT_DEFAULT
-local LAYOUT_NAME_MAX = core.LAYOUT_NAME_MAX
 
 local function Round(n)
     return math.floor(n + 0.5)
@@ -48,6 +46,11 @@ local function Status()
     Print(string.format("status -- MoveMyBags.Kuro %s on client %s (build %s, interface %s)",
         tostring(version), tostring(clientVersion), tostring(build), tostring(interface)))
 
+    if S.standDown then
+        Print("enabled: NO (standing down; nothing is hooked. Enable it in the options and reload)")
+    else
+        Print("enabled: " .. (core.Enabled() and "yes" or "no (takes effect after a reload)"))
+    end
     Print("layout hook: " .. (S.hooked and "live (UpdateContainerFrameAnchors)"
         or "missing; relying on each window's OnShow"))
 
@@ -87,12 +90,10 @@ local function Status()
     if not SelectContext() then
         Print("saved positions: database not loaded yet")
     else
-        local names = LayoutNames()
-        Print(string.format("context: %s, %s; arrangement: %s; saved layouts: %d%s",
+        Print(string.format("layout profile: %s; context: %s, %s",
+            core.LayoutProfile.Status(),
             S.context,
-            ContextIsOwn() and "with its own arrangement" or "following the default arrangement",
-            core.IsOwn() and "this character's" or "account-wide",
-            #names, #names > 0 and (" (" .. table.concat(names, ", ") .. ")") or ""))
+            ContextIsOwn() and "with its own arrangement" or "following the default arrangement"))
 
         local contexts, ordered, total = Contexts(), {}, 0
         for ctx, flat in pairs(contexts) do
@@ -170,37 +171,6 @@ SlashCmdList.MOVEMYBAGSKURO = function(msg)
             end
         end
 
-    elseif command == "save" or command == "load" or command == "delete" then
-        local name = core.LayoutName(rest)
-        if not name then
-            Print(L["give the layout a name of up to %d characters: %s"]:format(LAYOUT_NAME_MAX,
-                COMMAND:format("/mmbk " .. command .. " <name>")))
-        elseif command == "save" then
-            core.SaveLayout(name)
-            Print(L["layout '%s' saved."]:format(name))
-        elseif command == "load" then
-            if core.LoadLayout(name) then
-                Print(L["layout '%s' loaded."]:format(name))
-            else
-                Print(L["no layout called '%s'. %s lists them."]:format(name, COMMAND:format("/mmbk layouts")))
-            end
-        else
-            if core.DeleteLayout(name) then
-                Print(L["layout '%s' deleted."]:format(name))
-            else
-                Print(L["no layout called '%s'. %s lists them."]:format(name, COMMAND:format("/mmbk layouts")))
-            end
-        end
-
-    elseif command == "layouts" then
-        local names = LayoutNames()
-        if #names == 0 then
-            Print(L["no saved layouts. %s saves the current arrangement under a name."]:format(
-                COMMAND:format("/mmbk save <name>")))
-        else
-            Print(L["saved layouts: %s"]:format(table.concat(names, ", ")))
-        end
-
     elseif command == "lock" or command == "unlock" then
         if not MoveMyBagsKuroDB then
             return
@@ -223,8 +193,6 @@ SlashCmdList.MOVEMYBAGSKURO = function(msg)
         Print(L["drag a bag window by its frame to move it, or Shift-drag its title bar. Shift-right-click a window to put it back. %s puts them all back; %s stops them being dragged; %s opens the options; %s shows what the addon is doing."]
             :format(COMMAND:format("/mmbk reset"), COMMAND:format("/mmbk lock"),
                 COMMAND:format("/mmbk config"), COMMAND:format("/mmbk status")))
-        Print(L["%s, %s and %s keep arrangements by name; %s lists them. The bank and a merchant each remember their own arrangement once you move a bag there."]
-            :format(COMMAND:format("/mmbk save <name>"), COMMAND:format("/mmbk load <name>"),
-                COMMAND:format("/mmbk delete <name>"), COMMAND:format("/mmbk layouts")))
+        Print(L["Positions are kept per Edit Mode layout: switch layouts in Edit Mode and the bags follow. The bank and a merchant each remember their own arrangement once you move a bag there."])
     end
 end

@@ -41,6 +41,7 @@ Libs\LibStub\LibStub.lua
 Libs\LibEditMode\embed.xml [AllowLoadGameType mainline, standard, camelot, tbc, mists]
 Locales.lua
 Core\Util.lua
+Core\LayoutProfile.lua
 Core\Storage.lua
 Core\Layers.lua
 Core\Trace.lua

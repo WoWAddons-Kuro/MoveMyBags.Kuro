@@ -40,6 +40,7 @@ S.compacted = nil        -- the last pass closed a hole, so undoing it needs wor
 S.retrying = 0           -- seconds spent waiting for a bag to acquire a rect
 S.dragging = nil         -- the frame the player is currently dragging, if any
 S.droppedFrame = nil     -- dropped, and not yet settled against the new layout
+S.standDown = nil        -- "disabled": the enable switch was off at login; nothing is hooked
 
 S.flusher = CreateFrame("Frame")
 S.flusher:Hide()
@@ -249,7 +250,10 @@ function core.Containers()
 end
 
 function core.Request()
-    if S.broken then
+    -- Disabled is decided at load (MoveMyBags.Kuro.lua): nothing is hooked, so
+    -- nothing should call this -- but the options page and Edit Mode can, and
+    -- a flush while standing down would place windows the addon has not attached.
+    if S.broken or S.standDown then
         return
     end
     S.retrying = 0   -- a fresh trigger gets a fresh retry budget

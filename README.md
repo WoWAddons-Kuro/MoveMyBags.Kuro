@@ -35,7 +35,6 @@ so a plain drag there moves it; Shift is only needed on the bag icon.
 | Shift-right-click a bag window, its title bar or its icon | That window returns to Blizzard's default slot |
 | `/mmbk reset` (or `/mmb reset`) | Every window returns to Blizzard's layout. At the bank or a merchant, that place forgets its own arrangement and follows your usual one again |
 | `/mmbk reset all` | The same, in every place at once |
-| `/mmbk save` / `load` / `delete <name>`, `/mmbk layouts` | Keep whole arrangements by name and switch between them |
 | `/mmbk lock` / `unlock` | Stops windows being dragged; resets still work |
 | `/mmbk config` | Opens the options page |
 | `/mmbk status` | What the addon is doing: hooks, saved positions, every window on screen. Paste it into a bug report |
@@ -48,19 +47,23 @@ re-opens the moment you put the window back. There is nothing to turn on.
 
 Everything is on by default and works the way the rest of this page describes.
 The options page (Escape → Options → AddOns → MoveMyBags.Kuro, or
-`/mmbk config`) has eight switches and a button:
+`/mmbk config`) has these switches and two buttons:
 
 | Option | Default | Off |
 |---|---|---|
-| Lock bag windows | off | — |
+| Enable MoveMyBags.Kuro | on | The addon hooks nothing; Blizzard's windows are untouched. Positions are kept. Takes effect after a reload, which the page offers |
+| Lock bag windows | on | Windows can be dragged directly; on, arrange them in Edit Mode |
+| Use combined bags (Blizzard setting) — WoW Forever only | Blizzard's | A mirror of the game's own `combinedBags` setting, so both bag modes are a tick away from where their positions live |
 | Connect windows while dragging | on | A dragged window goes exactly where the cursor puts it, overlaps and all |
 | Close the hole a moved bag leaves | on | Blizzard's column is left exactly as it draws it |
 | Keep the window you are using in front | on | Windows are drawn in whatever order the client has them |
 | Separate arrangements at the bank and at a merchant | on | One arrangement is used everywhere |
 | Show the bag windows in Edit Mode | on | Edit Mode leaves the bags alone |
-| Follow Edit Mode layouts | off | — (on: an Edit Mode layout loads the MoveMyBags.Kuro layout of the same name) |
-| This character keeps its own arrangement | off | — (on: this character's bags are arranged on their own, starting from a copy of the account's) |
-| Reset positions | | Puts every window back, in every place and both bag modes |
+| Reset this profile | | Puts every window back, in every place and both bag modes, for the active layout profile |
+| Clear all data and disable... | | Removes every profile and setting, disables the addon and reloads (asks first) |
+
+A *Layout Profile* card between the switches shows the active Edit Mode layout
+and opens Edit Mode.
 
 Two other ways in:
 
@@ -69,8 +72,8 @@ Two other ways in:
 - **Addon compartment.** MoveMyBags.Kuro is in the minimap's addon menu. Left-click
   opens the options; right-click locks or unlocks.
 
-Settings are account-wide, except *This character keeps its own arrangement*,
-which is per character by definition.
+Settings are account-wide. Positions are kept per Edit Mode layout (see
+*Layout profiles*).
 
 Windows connect as you drag them. Bring one alongside another and it clicks
 flush against it; try to drag it *over* one and it slides around instead. Bag
@@ -120,26 +123,25 @@ A bag the addon has never seen — never opened this session and never moved —
 has no placeholder, because there is nothing to show for it. Open your bags
 once and they all appear.
 
-Tick *Follow Edit Mode layouts* and an Edit Mode layout becoming active,
-including at login, loads a MoveMyBags.Kuro layout with the same name, if you have
-saved one. Off by default: it resets the bags to that snapshot every time,
-which is the feature, and a surprise to anyone who did not ask for it.
+Each Edit Mode layout keeps its own bag arrangement; see *Layout profiles*
+below.
 
 The bags go through [LibEditMode](https://github.com/p3lim-wow/LibEditMode),
 which ships inside the addon. Blizzard offers no way for an addon to add a
 frame to Edit Mode itself, and doing it by hand taints the whole Edit Mode UI.
 
-## Layouts and characters
+## Layout profiles
 
-`/mmbk save Raid night` keeps the whole arrangement — field, bank and
-merchant together — under a name; `/mmbk load Raid night` brings it back,
-`/mmbk layouts` lists what you have, and `/mmbk delete` removes
-one. A loaded layout is a copy: change it and save again to keep the change.
+The whole arrangement — field, bank and merchant together — belongs to the
+**active Edit Mode layout**. Switch layouts in Edit Mode (or let a character
+log in on a different one) and the bags follow; a layout you create in Edit
+Mode starts from a copy of the one it was created from, renaming one keeps its
+arrangement, deleting one drops it. The options page's *Layout Profile* card
+shows which layout is active and has an *Open Edit Mode* button. There is
+nothing else to manage: no named snapshots, no per-character switch.
 
-Arrangements are account-wide. Tick *This character keeps its own arrangement*
-in the options and this character starts from a copy of the account's and is
-then arranged on its own. Untick it and the account's arrangement comes back;
-the character's is kept for next time.
+Positions saved by an older version (one arrangement for the whole account)
+are moved once into whichever layout is active the first time you log in.
 
 A bag window grows when you put a bigger bag in that slot. One parked in the
 lower half of the screen grows upward, as Blizzard's own do; one parked in the

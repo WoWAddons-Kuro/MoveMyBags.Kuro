@@ -1,10 +1,12 @@
--- MoveMyBags.Kuro -- the database: contexts, named layouts, the per-character
--- arrangement, resets, and the per-bag position API.
+-- MoveMyBags.Kuro -- the database: contexts, the layout profile, the enable
+-- switch, resets, and the per-bag position API.
 
 local _, ns = ...
+local L = ns.L
 
 local core = ns.core
 local S = ns.state
+local LayoutProfile = core.LayoutProfile
 
 local Containers = core.Containers
 local FrameKey = core.FrameKey
@@ -17,7 +19,7 @@ local COMBINED_KEY = core.COMBINED_KEY
 local _G = _G
 local wipe = wipe
 
-local DB_VERSION = 2   -- 2: positions per context, named layouts, per-character arrangement
+local DB_VERSION = 3   -- 2: positions per context; 3: a contexts table per Edit Mode layout profile
 
 --------------------------------------------------------------------------
 -- contexts and storage
@@ -27,10 +29,9 @@ local DB_VERSION = 2   -- 2: positions per context, named layouts, per-character
 -- "merchant" (MerchantFrame shown). A context follows the default arrangement
 -- until the first move in it, which copies the default; from then on it is
 -- its own, and a reset there forgets the copy. The arrangement -- every
--- context together -- is account-wide unless this character keeps its own
--- (MoveMyBagsKuroCharDB.own), and can be snapshotted under a name and loaded back
--- (MoveMyBagsKuroDB.layouts). Why contexts, and why copy-on-first-write, is
--- DESIGN.md "Contexts, layouts and the per-character arrangement".
+-- context together -- belongs to the active Edit Mode layout (the "layout
+-- profile", Core/LayoutProfile.lua): MoveMyBagsKuroDB.profiles[layoutName].
+-- Switching layouts in Edit Mode switches arrangements.
 local CONTEXT_DEFAULT = "default"
 local CONTEXT_BANK = "bank"
 local CONTEXT_MERCHANT = "merchant"
@@ -39,18 +40,12 @@ core.CONTEXT_DEFAULT = CONTEXT_DEFAULT
 S.context = CONTEXT_DEFAULT   -- the context the current pass is in
 S.pos = nil                   -- its positions, as read; nil until ADDON_LOADED
 
--- Whether this character's own arrangement is the one in use. Kept here as
--- well as in MoveMyBagsKuroCharDB.own because the Settings panel writes the saved
--- flag *before* it tells us, and the switch-over has to park the windows
--- under the arrangement being left -- which by then the flag no longer names.
-S.ownInUse = false
-
--- The contexts table in use: this character's, or the account's.
+-- The contexts table in use: the active layout profile's.
 local function Contexts()
-    if S.ownInUse and MoveMyBagsKuroCharDB and MoveMyBagsKuroCharDB.positions then
-        return MoveMyBagsKuroCharDB.positions
+    if not MoveMyBagsKuroDB or not MoveMyBagsKuroDB.profiles then
+        return nil
     end
-    return MoveMyBagsKuroDB and MoveMyBagsKuroDB.positions
+    return LayoutProfile.Current()
 end
 core.Contexts = Contexts
 
@@ -94,14 +89,6 @@ local function CopyPositions(from, into)
     for key, p in pairs(from) do
         into[key] = { x = p.x, y = p.y, h = p.h, w = p.w, s = p.s }
     end
-    return into
-end
-
-local function CopyContexts(from, into)
-    for ctx, flat in pairs(from) do
-        into[ctx] = CopyPositions(flat, {})
-    end
-    into[CONTEXT_DEFAULT] = into[CONTEXT_DEFAULT] or {}
     return into
 end
 
@@ -219,62 +206,65 @@ function core.InitDB()
     MoveMyBagsKuroDB.closeGaps = nil   -- the 1.0 toggle; "compact" below replaced it
     -- The behaviour toggles are true, false or absent; anything else is a
     -- hand-edit and reads as the default.
-    for _, key in ipairs({ "snap", "compact", "layers", "contexts", "editmode", "followlayouts" }) do
+    for _, key in ipairs({ "snap", "compact", "layers", "contexts", "editmode", "enabled" }) do
         if type(MoveMyBagsKuroDB[key]) ~= "boolean" then
             MoveMyBagsKuroDB[key] = nil
         end
     end
 
-    -- Kuro defaults: the windows are locked and Edit Mode layouts are followed,
-    -- so out of the box the bags are arranged in Edit Mode and nowhere else.
-    -- Applied once per database (kuroDefaultsVersion), so a database carried
-    -- over from before these defaults -- or from the original addon's false
-    -- defaults -- is switched over, and a player who then turns either off
-    -- stays off. Both are real booleans, since the Settings checkboxes store
-    -- one and the two must agree.
+    -- Kuro default: the windows are locked, so out of the box the bags are
+    -- arranged in Edit Mode and nowhere else. Applied once per database
+    -- (kuroDefaultsVersion), so a database carried over from the original
+    -- addon's false default is switched over, and a player who then turns it
+    -- off stays off.
     local KURO_DEFAULTS_VERSION = 1
     if (tonumber(MoveMyBagsKuroDB.kuroDefaultsVersion) or 0) < KURO_DEFAULTS_VERSION then
         MoveMyBagsKuroDB.locked = true
-        MoveMyBagsKuroDB.followlayouts = true
         MoveMyBagsKuroDB.kuroDefaultsVersion = KURO_DEFAULTS_VERSION
     end
     MoveMyBagsKuroDB.locked = MoveMyBagsKuroDB.locked == true
-    if MoveMyBagsKuroDB.followlayouts == nil then
-        MoveMyBagsKuroDB.followlayouts = true
-    end
 
-    -- Version 1 kept one flat table of positions. Version 2 keeps one per
-    -- context, so the old table becomes the default context, unchanged.
-    if type(MoveMyBagsKuroDB.positions) ~= "table" then
-        MoveMyBagsKuroDB.positions = {}
+    -- Version 1 kept one flat table of positions. Version 2 kept one per
+    -- context. Version 3 keeps a contexts table per layout profile; the old
+    -- account-wide table is carried into the first profile Edit Mode reports
+    -- (core.OnProfileChanged), and the named layouts and the per-character
+    -- arrangement are dropped: the profiles replace all three.
+    local version = tonumber(MoveMyBagsKuroDB.version) or 1
+    if version < DB_VERSION and type(MoveMyBagsKuroDB.positions) == "table" then
+        local old = MoveMyBagsKuroDB.positions
+        if version < 2 then
+            old = { [CONTEXT_DEFAULT] = old }
+        end
+        ValidateContexts(old)
+        MoveMyBagsKuroDB._pendingMigration = old
     end
-    if (tonumber(MoveMyBagsKuroDB.version) or 1) < 2 then
-        MoveMyBagsKuroDB.positions = { [CONTEXT_DEFAULT] = MoveMyBagsKuroDB.positions }
-    end
+    MoveMyBagsKuroDB.positions = nil
+    MoveMyBagsKuroDB.layouts = nil
+    MoveMyBagsKuroDB.followlayouts = nil
     MoveMyBagsKuroDB.version = DB_VERSION
-    ValidateContexts(MoveMyBagsKuroDB.positions)
-
-    if type(MoveMyBagsKuroDB.layouts) ~= "table" then
-        MoveMyBagsKuroDB.layouts = {}
+    if type(MoveMyBagsKuroDB._pendingMigration) ~= "table" then
+        MoveMyBagsKuroDB._pendingMigration = nil
     end
-    for name, layout in pairs(MoveMyBagsKuroDB.layouts) do
-        if type(name) ~= "string" or type(layout) ~= "table" then
-            MoveMyBagsKuroDB.layouts[name] = nil
+
+    if type(MoveMyBagsKuroDB.profiles) ~= "table" then
+        MoveMyBagsKuroDB.profiles = {}
+    end
+    for name, contexts in pairs(MoveMyBagsKuroDB.profiles) do
+        if type(name) ~= "string" or type(contexts) ~= "table" then
+            MoveMyBagsKuroDB.profiles[name] = nil
         else
-            ValidateContexts(layout)
+            ValidateContexts(contexts)
         end
     end
 
-    -- This character's own arrangement, used only while `own` is set. Kept
-    -- while it is off, so switching back brings the arrangement back.
+    -- The per-character arrangement is gone; the table stays declared in the
+    -- TOC so an old one is emptied rather than left behind.
     MoveMyBagsKuroCharDB = MoveMyBagsKuroCharDB or {}
-    MoveMyBagsKuroCharDB.own = MoveMyBagsKuroCharDB.own == true
-    if type(MoveMyBagsKuroCharDB.positions) ~= "table" then
-        MoveMyBagsKuroCharDB.positions = {}
-    end
-    ValidateContexts(MoveMyBagsKuroCharDB.positions)
-    S.ownInUse = MoveMyBagsKuroCharDB.own
+    MoveMyBagsKuroCharDB.own = nil
+    MoveMyBagsKuroCharDB.positions = nil
 
+    LayoutProfile.Init(MoveMyBagsKuroDB.profiles, function() return { [CONTEXT_DEFAULT] = {} } end)
+    LayoutProfile.OnChanged(core.OnProfileChanged)
     SelectContext()
 end
 
@@ -323,118 +313,54 @@ function core.ResetAll()
 end
 
 --------------------------------------------------------------------------
--- named layouts and the per-character arrangement
+-- the layout profile, the enable switch, the lock
 --------------------------------------------------------------------------
 
--- A layout is a snapshot of the whole arrangement, every context included,
--- under a name. Saving copies the arrangement in use out; loading copies a
--- snapshot in over it. Neither is live: a layout loaded and then changed
--- has to be saved again to keep the change.
-local LAYOUT_NAME_MAX = 32
-core.LAYOUT_NAME_MAX = LAYOUT_NAME_MAX
-
-local function LayoutName(name)
-    if type(name) ~= "string" then
-        return nil
-    end
-    name = name:gsub("^%s+", ""):gsub("%s+$", "")
-    if name == "" or #name > LAYOUT_NAME_MAX then
-        return nil
-    end
-    return name
-end
-core.LayoutName = LayoutName
-
-function core.SaveLayout(name)
-    name = LayoutName(name)
-    if not name or not MoveMyBagsKuroDB then
-        return nil
-    end
-    MoveMyBagsKuroDB.layouts[name] = CopyContexts(Contexts(), {})
-    return name
+-- The active Edit Mode layout's name, as the profile card and the status
+-- report show it.
+function core.ProfileName()
+    return LayoutProfile.Name()
 end
 
--- Replaces the arrangement in use with the snapshot. Windows moved under the
--- old arrangement are parked on Blizzard's slots first, so one the snapshot
--- does not mention ends up where the snapshot implies rather than where the
--- old arrangement left it.
-function core.LoadLayout(name)
-    name = LayoutName(name)
-    local layout = name and MoveMyBagsKuroDB and MoveMyBagsKuroDB.layouts[name]
-    if not layout or not SelectContext() then
-        return nil
+-- Edit Mode has switched layouts (or reported the first one after login):
+-- the arrangement in use is now the new profile's. Windows moved under the
+-- old profile are parked on Blizzard's slots first, the way a context change
+-- is handled, so one the new profile does not mention ends up where Blizzard
+-- puts it rather than where the old profile left it. The first resolve also
+-- lands a pre-profile database's positions in that profile, once.
+function core.OnProfileChanged(newName, oldName)
+    if not MoveMyBagsKuroDB then
+        return
     end
-    ParkOnDefaults()
-    local contexts = Contexts()
-    for ctx in pairs(contexts) do
-        contexts[ctx] = nil
+    if oldName == nil and MoveMyBagsKuroDB._pendingMigration then
+        if not MoveMyBagsKuroDB.profiles[newName] then
+            MoveMyBagsKuroDB.profiles[newName] = MoveMyBagsKuroDB._pendingMigration
+            core.Print(L["positions migrated into layout profile '%s'."]:format(newName))
+        end
+        MoveMyBagsKuroDB._pendingMigration = nil
     end
-    CopyContexts(layout, contexts)
+    if S.pos then
+        ParkOnDefaults()
+    end
     SelectContext()
     NotifyArrangement()
     Request()
-    return name
 end
 
-function core.DeleteLayout(name)
-    name = LayoutName(name)
-    if not name or not MoveMyBagsKuroDB or not MoveMyBagsKuroDB.layouts[name] then
-        return nil
-    end
-    MoveMyBagsKuroDB.layouts[name] = nil
-    return name
+-- The whole addon's switch. False is honoured at load (MoveMyBags.Kuro.lua)
+-- and nothing is hooked; changing it takes a reload, which the options page
+-- arranges.
+local function Enabled()
+    return MoveMyBagsKuroDB == nil or MoveMyBagsKuroDB.enabled ~= false
 end
+core.Enabled = Enabled
 
-function core.LayoutNames()
-    local names = {}
-    if MoveMyBagsKuroDB then
-        for name in pairs(MoveMyBagsKuroDB.layouts) do
-            names[#names + 1] = name
-        end
-    end
-    table.sort(names)
-    return names
-end
-
-local function HasPositions(contexts)
-    for _, flat in pairs(contexts) do
-        if next(flat) ~= nil then
-            return true
-        end
-    end
-    return false
-end
-
-function core.IsOwn()
-    return S.ownInUse
-end
-
--- Switch this character between the account's arrangement and its own. The
--- first time a character takes its own, it starts from a copy of the
--- account's, which is the arrangement the player is looking at. Switching
--- back keeps the character's copy for next time. Compared against the
--- arrangement in use, not the saved flag: see S.ownInUse.
-function core.SetOwn(on)
-    on = on == true
-    if not MoveMyBagsKuroCharDB then
+function core.SetEnabled(on)
+    if not MoveMyBagsKuroDB then
         return false
     end
-    if on == S.ownInUse then
-        MoveMyBagsKuroCharDB.own = on
-        return S.ownInUse
-    end
-    if SelectContext() then
-        ParkOnDefaults()   -- under the arrangement being left
-    end
-    if on and not HasPositions(MoveMyBagsKuroCharDB.positions) then
-        CopyContexts(MoveMyBagsKuroDB.positions, MoveMyBagsKuroCharDB.positions)
-    end
-    S.ownInUse = on
-    MoveMyBagsKuroCharDB.own = on
-    SelectContext()
-    NotifyArrangement()
-    Request()
-    return S.ownInUse
+    MoveMyBagsKuroDB.enabled = on == true
+    return Enabled()
 end
 
 local function Locked()

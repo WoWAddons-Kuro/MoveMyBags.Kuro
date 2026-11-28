@@ -41,6 +41,8 @@ local HookLayout = core.HookLayout
 -- conveniences over these, never a second way of doing anything.
 ns.api = {
     IsReady = function() return S.pos ~= nil end,
+    Enabled = core.Enabled,
+    SetEnabled = core.SetEnabled,
     IsLocked = core.Locked,
     SetLocked = core.SetLocked,
     ResetAll = core.ResetAll,
@@ -48,12 +50,9 @@ ns.api = {
     Request = Request,
     Option = core.Option,
     Flag = core.Flag,
-    IsOwn = core.IsOwn,
-    SetOwn = core.SetOwn,
-    SaveLayout = core.SaveLayout,
-    LoadLayout = core.LoadLayout,
-    DeleteLayout = core.DeleteLayout,
-    LayoutNames = core.LayoutNames,
+    ProfileName = core.ProfileName,
+    ProfileResolved = core.LayoutProfile.IsResolved,
+    OpenEditMode = function() if EditModeManagerFrame then ShowUIPanel(EditModeManagerFrame) end end,
     Context = function() return S.context end,
     BagKeys = core.BagKeys,
     GetPosition = core.GetPosition,
@@ -99,8 +98,17 @@ loader:SetScript("OnEvent", Guarded(function(self, event, arg1)
             ns.OnDatabaseReady()
         end
     elseif event == "PLAYER_LOGIN" then
+        -- The enable switch is honoured here, at load: disabled, nothing is
+        -- hooked and Blizzard's windows are untouched. Changing it takes a
+        -- reload, which the options page arranges.
+        if not core.Enabled() then
+            S.standDown = "disabled"
+            return
+        end
         if HookLayout() then
             S.gapsUnavailable = false   -- was only ever set for want of the hook
+        else
+            S.gapsUnavailable = true
         end
         AttachAll()
     elseif CONTEXT_EVENTS[event] then

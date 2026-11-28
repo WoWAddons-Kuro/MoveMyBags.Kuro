@@ -429,12 +429,8 @@ local function HookLayout()
 end
 core.HookLayout = HookLayout
 
--- Tried now, and again at PLAYER_LOGIN: if Blizzard_UIPanels_Game ever becomes
--- load-on-demand the global is nil while this file runs and appears later, and
--- giving up at load time would silently leave compacting off for good.
-if not HookLayout() then
-    -- Without a layout pass to measure and validate against, the column
-    -- geometry can never be established. Dragging still works; the hole a
-    -- moved bag leaves just stays open.
-    S.gapsUnavailable = true
-end
+-- Called at PLAYER_LOGIN only (MoveMyBags.Kuro.lua), after the database says
+-- the addon is enabled -- a file-scope call here would hook before the
+-- switch could be read. If the global is missing there, the column geometry
+-- can never be established: dragging still works, the hole a moved bag
+-- leaves just stays open (S.gapsUnavailable is set by the caller).
