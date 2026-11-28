@@ -18,7 +18,6 @@ local Clamp = core.Clamp
 local Request = core.Request
 local SelectContext = core.SelectContext
 local WritablePositions = core.WritablePositions
-local ResetFrame = core.ResetFrame
 local Locked = core.Locked
 local Raise = core.Raise
 local SnapPosition = core.SnapPosition
@@ -190,31 +189,12 @@ local function OnDragStop(frame)
         return
     end
     local key = FrameKey(frame)
-    local pos = S.pos
 
-    -- A bag that was never moved and lands where it started has not been moved
-    -- now either. That start may be a slot the addon compacted it into rather
-    -- than Blizzard's own, which the check below would not recognise, and the
-    -- nudge would then be stored as a real move and stick when the column
-    -- re-opens.
-    if not pos[key] and ox
+    -- A bag that lands where it started has not been moved: a lift and a put
+    -- down within tolerance is a nudge, and nothing is written for it.
+    if ox
         and math.abs(x - ox) <= SNAP_TOLERANCE and math.abs(y - oy) <= SNAP_TOLERANCE then
         Place(frame, ox, oy)
-        Request()
-        return
-    end
-
-    -- Landing back on Blizzard's own slot is not a move. Storing it would opt
-    -- the bag into override mode permanently for no visible difference, so
-    -- treat it as a reset instead. Checked before the drop is settled: a drop
-    -- that barely moved should read as "put it back", not get pulled onto a
-    -- neighbour's edge and stored as a deliberate position.
-    local d = S.defaults[key]
-    if d and math.abs(x - d.x) <= SNAP_TOLERANCE and math.abs(y - d.y) <= SNAP_TOLERANCE then
-        if pos[key] then
-            WritablePositions()[key] = nil
-        end
-        Place(frame, d.x, d.y)
         Request()
         return
     end
@@ -230,7 +210,7 @@ local function OnDragStop(frame)
     -- does, and the restore needs to know which edge the player aimed at. Stored
     -- unscaled, so Blizzard rescaling the bags does not read as a bag upgrade.
     local height = frame:GetHeight()
-    pos = WritablePositions()
+    local pos = WritablePositions()
     local saved = pos[key]
     if not saved then
         saved = {}
@@ -252,19 +232,6 @@ local function OnDragStop(frame)
     -- Dragging is the whole interface: the rest of the column closes up as soon
     -- as the bag is dropped, not on the next bag open.
     Request()
-end
-
--- Shift-right-click returns a single bag to the default stack.
-local function OnMouseUp(frame, button)
-    if button ~= "RightButton" or not IsShiftKeyDown() then
-        return
-    end
-    if not SelectContext() then
-        return
-    end
-    if ResetFrame(frame) then
-        Request()
-    end
 end
 
 local function OnFrameShow()
@@ -349,9 +316,6 @@ local function HookTitleButton(button, frame)
     button:HookScript("OnDragStop", Guarded(function()
         TitleDragStop(frame)
     end))
-    button:HookScript("OnMouseUp", Guarded(function(_, mouseButton)
-        OnMouseUp(frame, mouseButton)
-    end))
 end
 
 local function HookChildButtons(frame)
@@ -408,7 +372,6 @@ local function Attach(frame)
     -- up the item rather than moving the bag.
     frame:HookScript("OnDragStart", Guarded(OnDragStart))
     frame:HookScript("OnDragStop", Guarded(OnDragStop))
-    frame:HookScript("OnMouseUp", Guarded(OnMouseUp))
     -- Clicking a window brings it to the top layer. Only the layer changes --
     -- the position is untouched, and a locked window still comes forward. The
     -- window itself owns its border and the gaps in the item grid; its title bar
@@ -452,6 +415,5 @@ core.HookLayout = HookLayout
 
 -- Called at PLAYER_LOGIN only (MoveMyBags.Kuro.lua), after the database says
 -- the addon is enabled -- a file-scope call here would hook before the
--- switch could be read. If the global is missing there, the column geometry
--- can never be established: dragging still works, the hole a moved bag
--- leaves just stays open (S.gapsUnavailable is set by the caller).
+-- switch could be read. If the global is missing, each window's OnShow hook
+-- still requests a flush; only Blizzard's slot is then learnt later.

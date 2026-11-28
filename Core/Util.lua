@@ -34,9 +34,6 @@ local wipe = wipe
 
 S.defaults = {}          -- where Blizzard's own layout pass last put each bag
 S.blizzardLaidOut = nil  -- the pending flush follows a Blizzard layout pass
-S.gapsUnavailable = nil  -- our reading of Blizzard's layout does not hold
-S.warnedAboutGaps = nil  -- said so once, when it first mattered
-S.compacted = nil        -- the last pass closed a hole, so undoing it needs work
 S.retrying = 0           -- seconds spent waiting for a bag to acquire a rect
 S.dragging = nil         -- the frame the player is currently dragging, if any
 S.droppedFrame = nil     -- dropped, and not yet settled against the new layout

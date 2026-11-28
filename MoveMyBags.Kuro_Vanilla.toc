@@ -49,6 +49,7 @@ Core\Layers.lua
 Core\Trace.lua
 Core\Layout.lua
 Core\Drag.lua
+Core\OpenAll.lua
 Core\Commands.lua
 MoveMyBags.Kuro.lua
 Options.lua

@@ -131,10 +131,32 @@ local function SavedFor(frame)
 end
 core.SavedFor = SavedFor
 
--- Put one bag back where Blizzard's last layout pass wanted it. Blizzard keeps
--- laying out moved bags in the column as though they never left, so the
--- remembered slot is the gap the bag came out of -- no restack needed, and no
--- call into Blizzard's layout code from our tainted path.
+-- Give a shown bag a position: where it is right now, with its size and
+-- scale so a restore can tell which edge the position means and whether the
+-- bag has grown since. The flush calls this for any shown bag without one,
+-- which after a Blizzard layout pass is Blizzard's slot. A no-op for a
+-- window the addon stood down on, which is never ours to place.
+local function Seed(frame, x, y)
+    if frame.moveMyBagsKuro ~= "attached" or not S.pos then
+        return nil
+    end
+    local pos = WritablePositions()
+    local key = FrameKey(frame)
+    local saved = pos[key]
+    if not saved then
+        saved = {}
+        pos[key] = saved
+    end
+    saved.x, saved.y = x, y
+    saved.h, saved.w, saved.s = frame:GetHeight(), frame:GetWidth(), core.ScaleFactor(frame)
+    return saved
+end
+core.Seed = Seed
+
+-- Put one bag back on Blizzard's slot, as last seen, and re-seed it there:
+-- there is no "unpositioned" state for a bag to return to, only Blizzard's
+-- slot as a position like any other. No call into Blizzard's layout code
+-- from our tainted path.
 local function ResetFrame(frame)
     local key = FrameKey(frame)
     if not S.pos or not S.pos[key] then
@@ -143,28 +165,13 @@ local function ResetFrame(frame)
     WritablePositions()[key] = nil
     local d = S.defaults[key]
     if d and frame:IsShown() then
-        Place(frame, Clamp(frame, d.x, d.y))
+        local x, y = Clamp(frame, d.x, d.y)
+        Place(frame, x, y)
+        Seed(frame, x, y)
     end
     return true
 end
 core.ResetFrame = ResetFrame
-
--- Put every shown window that has a saved position back on Blizzard's slot
--- *without* touching the database. For switching arrangements: the flush only
--- ever moves windows that are saved in the arrangement it is reading, so a
--- window moved under the old arrangement and unsaved in the new one would
--- otherwise stay where the old one left it.
-local function ParkOnDefaults()
-    for _, frame in ipairs(Containers()) do
-        if frame:IsShown() and SavedFor(frame) then
-            local d = S.defaults[FrameKey(frame)]
-            if d then
-                Place(frame, Clamp(frame, d.x, d.y))
-            end
-        end
-    end
-end
-core.ParkOnDefaults = ParkOnDefaults
 
 --------------------------------------------------------------------------
 -- the saved variables
@@ -204,22 +211,23 @@ end
 function core.InitDB()
     MoveMyBagsKuroDB = MoveMyBagsKuroDB or {}
     MoveMyBagsKuroDB.closeGaps = nil   -- the 1.0 toggle; "compact" below replaced it
+    MoveMyBagsKuroDB.compact = nil     -- gone with the column model: every bag is placed, there is no hole
     -- The behaviour toggles are true, false or absent; anything else is a
     -- hand-edit and reads as the default.
-    for _, key in ipairs({ "snap", "compact", "layers", "contexts", "editmode", "enabled" }) do
+    for _, key in ipairs({ "snap", "layers", "contexts", "editmode", "openall", "enabled" }) do
         if type(MoveMyBagsKuroDB[key]) ~= "boolean" then
             MoveMyBagsKuroDB[key] = nil
         end
     end
 
-    -- Kuro default: the windows are locked, so out of the box the bags are
-    -- arranged in Edit Mode and nowhere else. Applied once per database
-    -- (kuroDefaultsVersion), so a database carried over from the original
-    -- addon's false default is switched over, and a player who then turns it
-    -- off stays off.
-    local KURO_DEFAULTS_VERSION = 1
+    -- Kuro default: the windows are NOT locked. Version 1 of these defaults
+    -- locked them (arrange in Edit Mode only); that turned out to be one more
+    -- way a fresh install reads as "MoveMyBags is broken, I can't drag my
+    -- bags" (owner, 2026-11-28), so version 2 unlocks once. Applied once per
+    -- database (kuroDefaultsVersion), so a player who then locks stays locked.
+    local KURO_DEFAULTS_VERSION = 2
     if (tonumber(MoveMyBagsKuroDB.kuroDefaultsVersion) or 0) < KURO_DEFAULTS_VERSION then
-        MoveMyBagsKuroDB.locked = true
+        MoveMyBagsKuroDB.locked = false
         MoveMyBagsKuroDB.kuroDefaultsVersion = KURO_DEFAULTS_VERSION
     end
     MoveMyBagsKuroDB.locked = MoveMyBagsKuroDB.locked == true
@@ -272,10 +280,10 @@ end
 -- resets
 --------------------------------------------------------------------------
 
--- Forget this context's arrangement. The frames on screen are put back where
--- Blizzard's last layout had them, and the next pass re-opens the column. In
--- the default context that clears the positions; in any other it forgets the
--- context's own copy, so it goes back to following the default.
+-- Forget this context's arrangement. The frames on screen are put back on
+-- Blizzard's slots and re-seeded there by the next pass. In the default
+-- context that clears the positions; in any other it forgets the context's
+-- own copy, so it goes back to following the default.
 function core.ResetContext()
     if not SelectContext() then
         return
@@ -323,11 +331,10 @@ function core.ProfileName()
 end
 
 -- Edit Mode has switched layouts (or reported the first one after login):
--- the arrangement in use is now the new profile's. Windows moved under the
--- old profile are parked on Blizzard's slots first, the way a context change
--- is handled, so one the new profile does not mention ends up where Blizzard
--- puts it rather than where the old profile left it. The first resolve also
--- lands a pre-profile database's positions in that profile, once.
+-- the arrangement in use is now the new profile's, and the next flush places
+-- every bag from it (seeding any it has no position for from where the bag
+-- is now). The first resolve also lands a pre-profile database's positions
+-- in that profile, once.
 function core.OnProfileChanged(newName, oldName)
     if not MoveMyBagsKuroDB then
         return
@@ -338,9 +345,6 @@ function core.OnProfileChanged(newName, oldName)
             core.Print(L["positions migrated into layout profile '%s'."]:format(newName))
         end
         MoveMyBagsKuroDB._pendingMigration = nil
-    end
-    if S.pos then
-        ParkOnDefaults()
     end
     SelectContext()
     NotifyArrangement()
@@ -440,14 +444,15 @@ function core.ClearPosition(key)
         return false
     end
     contexts[CONTEXT_DEFAULT][key] = nil
-    -- The window, if open and in the default context, goes back to its slot
-    -- the way a shift-right-click sends it: the flush places nothing that is
-    -- no longer saved.
+    -- The window, if open and in the default context, goes back to Blizzard's
+    -- slot and is re-seeded there; the flush would do the same from wherever
+    -- the window happened to be, so put it on the slot first.
     if SelectContext() and S.context == CONTEXT_DEFAULT then
         local d = S.defaults[key]
         for _, frame in ipairs(Containers()) do
             if frame:IsShown() and FrameKey(frame) == key and d then
                 Place(frame, Clamp(frame, d.x, d.y))
+                Seed(frame, Clamp(frame, d.x, d.y))
             end
         end
     end

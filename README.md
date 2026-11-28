@@ -29,19 +29,21 @@ so a plain drag there moves it; Shift is only needed on the bag icon.
 
 | Interaction | Result |
 |---|---|
-| Left-drag a bag window by its frame (not an item slot) | The window follows the cursor, connecting to the others as it goes; the position persists |
-| **Shift**-drag a bag window's title bar or bag icon | The same. Without Shift, a press there opens Blizzard's bag menu, as it always has |
+| Left-drag a bag window by its frame, its title bar or its bag icon (not an item slot) | The window follows the cursor, magnetizing to the others as it goes; the position persists |
+| **Shift**-drag the bag icon on Retail / Forever | The same. Without Shift, a press on the icon there opens Blizzard's bag menu, as it always has. Classic's icon has no menu and drags plainly |
 | Click a bag window's title bar, bag icon or frame | It comes to the front; the others go one layer back |
-| Shift-right-click a bag window, its title bar or its icon | That window returns to Blizzard's default slot |
+| Open or close any bag | Every bag opens or closes with it (*Open and close all bags together*, on by default) |
 | `/mmbk reset` (or `/mmb reset`) | Every window returns to Blizzard's layout. At the bank or a merchant, that place forgets its own arrangement and follows your usual one again |
 | `/mmbk reset all` | The same, in every place at once |
 | `/mmbk lock` / `unlock` | Stops windows being dragged; resets still work |
 | `/mmbk config` | Opens the options page |
 | `/mmbk status` | What the addon is doing: hooks, saved positions, every window on screen. Paste it into a bug report |
-| Never moved a window | Blizzard's default behaviour, completely unmodified |
+| Addon disabled (options page) | Blizzard's default behaviour, completely unmodified |
 
-Drag a window and it moves. The rest of the column closes up on the drop, and
-re-opens the moment you put the window back. There is nothing to turn on.
+Every bag has a position of its own. The first time a bag is opened it takes
+the spot Blizzard gave it, and from then on it stays where you put it --
+nothing is re-stacked, nothing falls into a hole, and no bag ever lands on
+another because one was moved. There is nothing to turn on.
 
 ## Options
 
@@ -52,13 +54,13 @@ The options page (Escape → Options → AddOns → MoveMyBags.Kuro, or
 | Option | Default | Off |
 |---|---|---|
 | Enable MoveMyBags.Kuro | on | The addon hooks nothing; Blizzard's windows are untouched. Positions are kept. Takes effect after a reload, which the page offers |
-| Lock bag windows | on | Windows can be dragged directly; on, arrange them in Edit Mode |
+| Lock bag windows | off | — (on: windows cannot be dragged; arrange them in Edit Mode) |
 | Use combined bags (Blizzard setting) — WoW Forever only | Blizzard's | A mirror of the game's own `combinedBags` setting, so both bag modes are a tick away from where their positions live |
 | Windows magnetize together while dragging (when unlocked) | on | A dragged window goes exactly where the cursor puts it, overlaps and all |
-| Close the hole a moved bag leaves | on | Blizzard's column is left exactly as it draws it |
 | Keep the window you are using in front | on | Windows are drawn in whatever order the client has them |
 | Separate arrangements at the bank and at a merchant | on | One arrangement is used everywhere |
 | Show the bag windows in Edit Mode | on | Edit Mode leaves the bags alone |
+| Open and close all bags together | on | Each bag opens and closes on its own, as Blizzard has it |
 | Reset this profile | | Puts every window back, in every place and both bag modes, for the active layout profile |
 | Clear all data and disable... | | Removes every profile and setting, disables the addon and reloads (asks first) |
 
@@ -104,9 +106,8 @@ a merchant open every bag you have. So each of those places keeps an
 arrangement of its own. Until you move a bag there, it follows your usual
 arrangement; the first time you do, that place takes a copy and goes its own
 way. From then on, moving a bag in the field does not move it at the bank, and
-the other way round. Shift-right-click at the bank puts that bag on Blizzard's
-bank slot without touching where it sits in the field, and `/mmbk reset`
-at the bank makes the bank follow your usual arrangement again. Turn
+the other way round. `/mmbk reset` at the bank makes the bank follow your
+usual arrangement again. Turn
 *Separate arrangements at the bank and at a merchant* off in the options to use
 one arrangement everywhere.
 
@@ -115,9 +116,11 @@ one arrangement everywhere.
 Open Edit Mode (Escape → Edit Mode) and each bag you have is there as a
 labelled placeholder, at the bag's position, drawn the size its window was
 last seen. Drag it like any other part of the UI; a bag window that happens
-to be open follows it live. Its dialog has *Put back*, which clears the bag's
-position, and the usual *Reset Position*. Edit Mode arranges the field: the
-bank and merchant arrangements are left alone.
+to be open follows it live. Its dialog has *Reset to Blizzard's slot*, which
+sends the bag back where Blizzard would put it, and the usual *Reset
+Position*. Edit Mode arranges the field: the bank and merchant arrangements
+are left alone. On Retail and Forever only the bags of the bag mode in use
+have a card: the combined window in combined mode, the separate bags otherwise.
 
 Entering Edit Mode before the bags have been opened this session flashes them
 open and shut once, so the addon learns where Blizzard puts them.
@@ -173,9 +176,6 @@ the top and clamped back onto whatever you placed it beside.
 - **A small nudge is still a nudge.** Lift a bag and put it straight back down
   and nothing happens — snapping does not engage until the drag has actually
   carried the window somewhere.
-- **No room, no move.** If nothing on screen is clear — more bags open than
-  fit, or a window wider than the screen — the window stays where you have it
-  rather than being shoved somewhere arbitrary.
 - **UI scale changes.** Positions are kept in UI units, so changing the UI scale
   shifts moved windows on screen. They are pulled back into view if that
   strands one off the edge; drag them where you want them again.

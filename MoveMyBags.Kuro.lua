@@ -28,7 +28,6 @@ local S = ns.state
 local Guarded = core.Guarded
 local Request = core.Request
 local SelectContext = core.SelectContext
-local ParkOnDefaults = core.ParkOnDefaults
 local AttachAll = core.AttachAll
 local HookLayout = core.HookLayout
 
@@ -105,35 +104,20 @@ loader:SetScript("OnEvent", Guarded(function(self, event, arg1)
             S.standDown = "disabled"
             return
         end
-        if HookLayout() then
-            S.gapsUnavailable = false   -- was only ever set for want of the hook
-        else
-            S.gapsUnavailable = true
-        end
+        -- Without the hook the flush still runs from each window's OnShow;
+        -- /mmbk status says which.
+        HookLayout()
         AttachAll()
+        core.HookOpenAll()
     elseif CONTEXT_EVENTS[event] then
-        -- A context change, not a layout change: the geometry still holds.
-        -- The flush parks nothing itself, so windows moved in the context we
-        -- are leaving go back to Blizzard's slots here, the way a layout load
-        -- does, and the flush then places whatever the new context saves.
-        -- Parked *before* the context is re-selected: `S.pos` still reads the
-        -- arrangement being left, which is the one that says what moved.
-        if S.pos then
-            ParkOnDefaults()
-        end
+        -- A context change: the next flush places every bag from the new
+        -- context's arrangement, seeding any it has no position for from
+        -- where the bag is now.
         SelectContext()
         Request()
     else
         -- Scale and resolution changes invalidate clamping; regen flushes
         -- anything queued while the layout was in flux.
-        if event ~= "PLAYER_REGEN_ENABLED" then
-            -- They also invalidate the column geometry, which is measured in
-            -- UIParent units: geoSpacing is the spacing constant at the *old*
-            -- scale and geoFreeHeight derives from the old GetScreenHeight(), so
-            -- re-flowing from either now would misplace the column. The flush
-            -- re-opens it instead, and Blizzard's next layout pass re-measures.
-            S.geoValid = false
-        end
         AttachAll()
         Request()
     end

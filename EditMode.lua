@@ -1,10 +1,11 @@
 -- MoveMyBags.Kuro -- the bag windows in Edit Mode.
 --
 -- A placeholder per bag the addon has seen, through LibEditMode: a plain
--- frame the size the bag's window was last seen at, at its saved position or
--- Blizzard's slot. Dragging one writes the bag's position through the core's
--- API exactly as dragging the window would; "Put back" clears it. Nothing
--- here touches a bag window directly. Why the library and not Blizzard's
+-- frame the size the bag's window was last seen at, at its position (or
+-- Blizzard's slot, for a bag not yet seeded). Dragging one writes the bag's
+-- position through the core's API exactly as dragging the window would;
+-- "Reset to Blizzard's slot" sends it back there. Nothing here touches a
+-- bag window directly. Why the library and not Blizzard's
 -- manager, and why placeholders, is DESIGN.md "Edit Mode". If the library is
 -- missing, or an older copy is what LibStub resolves to, this file does
 -- nothing and /mmbk status says so.
@@ -85,7 +86,10 @@ end
 
 local Refresh
 
-local function PutBack(frame)
+-- Forget the bag's own position: it goes back on Blizzard's slot and takes
+-- that as its position again (there is no "unpositioned" bag; see
+-- SPECS/SPEC-EveryBagPositioned.md).
+local function ResetToBlizzardSlot(frame)
     api.ClearPosition(frame.bagKey)
     Refresh()
 end
@@ -117,21 +121,41 @@ local function Placeholder(key)
     defaultsByKey[key] = default
     lib:AddFrame(frame, OnMoved, default, "MoveMyBags.Kuro: " .. Label(key))
     lib:AddFrameSettingsButtons(frame, {
-        { text = L["Put back"], click = function() PutBack(frame) end },
+        { text = L["Reset to Blizzard's slot"], click = function() ResetToBlizzardSlot(frame) end },
     })
 
     placeholders[key] = frame
     return frame
 end
 
+-- Which bags get a card right now. Where the client has a combined window,
+-- only the bags of the bag mode in use are shown: the combined window in
+-- combined mode, the separate bags otherwise. A card for a window that
+-- cannot currently open is a card for nothing (owner, 2026-11-28). Classic
+-- has no combined window, so every bag is in the mode in use.
+local function InActiveBagMode(key)
+    if not ContainerFrameCombinedBags then
+        return true
+    end
+    local combined = GetCVarBool and GetCVarBool("combinedBags") or false
+    if key == "combined" then
+        return combined
+    end
+    return not combined
+end
+
 -- Lay every placeholder out from the arrangement as it is now. Called on
--- entering Edit Mode and after a change made from inside it.
+-- entering Edit Mode, after a change made from inside it, and when the bag
+-- mode changes under it.
 Refresh = function()
     if not shown then
         return
     end
     for _, key in ipairs(api.BagKeys()) do
-        local x, y, w, h, slot = Geometry(key)
+        local x, y, w, h, slot
+        if InActiveBagMode(key) then
+            x, y, w, h, slot = Geometry(key)
+        end
         if x then
             local frame = Placeholder(key)
             local default = defaultsByKey[key]
@@ -219,6 +243,12 @@ local function Setup()
     lib = found
     lib:RegisterCallback("enter", OnEnter)
     lib:RegisterCallback("exit", OnExit)
+    -- Blizzard's bag menu can flip the bag mode while Edit Mode is open; the
+    -- cards follow it.
+    if ContainerFrameCombinedBags and EventRegistry then
+        pcall(EventRegistry.RegisterFrameEventAndCallback, EventRegistry, "USE_COMBINED_BAGS_CHANGED",
+            function() if shown then Refresh() end end, placeholders)
+    end
 end
 
 -- For /mmbk status.

@@ -54,23 +54,11 @@ local function Status()
     Print("layout hook: " .. (S.hooked and "live (UpdateContainerFrameAnchors)"
         or "missing; relying on each window's OnShow"))
 
-    local compacting
-    if S.gapsUnavailable then
-        compacting = S.hooked and "standing down (Blizzard's layout did not replay)"
-            or "standing down (no layout hook to measure)"
-    elseif S.geoValid then
-        compacting = string.format("ready (%d column%s, spacing %s)",
-            #S.geoColumns, #S.geoColumns == 1 and "" or "s", tostring(S.geoSpacing))
-    else
-        compacting = "not measured yet"
-    end
-    Print("compacting: " .. compacting)
-
-    Print(string.format("options: connect %s, close holes %s, layers %s, contexts %s",
+    Print(string.format("options: magnetize %s, layers %s, contexts %s, open all %s",
         Option("snap") and "on" or "off",
-        Option("compact") and "on" or "off",
         Option("layers") and "on" or "off",
-        Option("contexts") and "on" or "off"))
+        Option("contexts") and "on" or "off",
+        Option("openall") and "on" or "off"))
     if ns.EditModeStatus then
         Print("Edit Mode: " .. ns.EditModeStatus())
     end
@@ -190,7 +178,7 @@ SlashCmdList.MOVEMYBAGSKURO = function(msg)
         end
 
     else
-        Print(L["drag a bag window by its frame to move it, or Shift-drag its title bar. Shift-right-click a window to put it back. %s puts them all back; %s stops them being dragged; %s opens the options; %s shows what the addon is doing."]
+        Print(L["drag a bag window by its frame, its title bar or its bag icon to move it (hold Shift on the icon where it opens a menu). %s puts them all back; %s stops them being dragged; %s opens the options; %s shows what the addon is doing."]
             :format(COMMAND:format("/mmbk reset"), COMMAND:format("/mmbk lock"),
                 COMMAND:format("/mmbk config"), COMMAND:format("/mmbk status")))
         Print(L["Positions are kept per Edit Mode layout: switch layouts in Edit Mode and the bags follow. The bank and a merchant each remember their own arrangement once you move a bag there."])

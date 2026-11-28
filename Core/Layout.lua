@@ -1,13 +1,17 @@
--- MoveMyBags.Kuro -- the layout pass: snapshot every shown bag, close the hole a
--- moved one leaves, settle a dropped window, then override the moved ones.
+-- MoveMyBags.Kuro -- the layout pass: snapshot every shown bag, give any bag
+-- without a position one, settle a dropped window, then place every bag.
+--
+-- Every bag has a position of its own (SPECS/SPEC-EveryBagPositioned.md). The
+-- first time a bag is shown with none, the position is seeded from where
+-- Blizzard just laid it out; from then on the addon places it. Nothing here
+-- models or replays Blizzard's column: the addon does not reason about a
+-- column at all, which is what makes it the same on every flavour.
 
 local _, ns = ...
-local L = ns.L
 
 local core = ns.core
 local S = ns.state
 
-local Print = core.Print
 local Fail = core.Fail
 local Option = core.Option
 local Containers = core.Containers
@@ -18,6 +22,7 @@ local Place = core.Place
 local Clamp = core.Clamp
 local SelectContext = core.SelectContext
 local SavedFor = core.SavedFor
+local Seed = core.Seed
 local EngageLayers = core.EngageLayers
 local ApplyLevels = core.ApplyLevels
 local SeatItems = core.SeatItems
@@ -35,180 +40,8 @@ local OVERLAP_EPSILON = 0.5
 -- have no clear spot at all and a drop must not spin looking for one.
 local OVERLAP_PASSES = 8
 
---------------------------------------------------------------------------
--- layout: snapshot every shown bag, then override the moved ones
---------------------------------------------------------------------------
-
 -- Reused across passes so a bag-heavy layout does not churn the allocator.
 local order, snapX, snapY = {}, {}, {}
-
---------------------------------------------------------------------------
--- closing the hole a moved bag leaves
---------------------------------------------------------------------------
-
--- Blizzard keeps laying a moved bag out in the column as though it never left,
--- so dragging one out leaves a hole. The column geometry needed to close it
--- is measured from the layout Blizzard just produced, never reproduced from
--- constants (DESIGN.md "Closing the hole"), and cached so the column re-flows
--- the instant a bag is dropped. It checks itself on every layout pass:
--- replaying the placement with nothing removed has to reproduce what
--- Blizzard did, or compacting stands down until a pass it can reproduce.
-
-local COLUMN_EPSILON = 1   -- UIParent units
-
-local reflowX, reflowY = {}, {}
-
--- Geometry measured from Blizzard's last layout pass, reused between passes so
--- a drop can re-flow immediately. On the shared state because the status
--- command reports it and a scale change invalidates it.
-S.geoColumns = {}
-S.geoSpacing = nil
-S.geoFreeHeight = nil
-S.geoValid = nil
-local geoColumns = S.geoColumns
-
-local function RightToLeft(a, b)
-    return a.x > b.x
-end
-
-local function HeightUI(frame)
-    return frame:GetHeight() * ScaleFactor(frame)
-end
-
-local function IsCombined(frame)
-    return frame.IsCombinedBagContainer and frame:IsCombinedBagContainer() or false
-end
-
--- Group the snapshot into columns, ordered the way Blizzard fills them
--- (rightmost first). All columns share a bottom edge, so one reading suffices.
-local function BuildColumns(frames)
-    wipe(geoColumns)
-
-    for i = 1, #frames do
-        local frame = frames[i]
-        local x = snapX[frame]
-        local found
-        for c = 1, #geoColumns do
-            if math.abs(geoColumns[c].x - x) <= COLUMN_EPSILON then
-                found = geoColumns[c]
-                break
-            end
-        end
-        if found then
-            if snapY[frame] < found.bottom then
-                found.bottom = snapY[frame]
-            end
-        else
-            geoColumns[#geoColumns + 1] = { x = x, bottom = snapY[frame] }
-        end
-    end
-
-    table.sort(geoColumns, RightToLeft)
-end
-
--- Consecutive bags in Blizzard's own order that share a column are stacked, so
--- the gap between them is the spacing constant. Nil when nothing is stacked.
-local function MeasureSpacing(frames)
-    for i = 2, #frames do
-        local prev, frame = frames[i - 1], frames[i]
-        if math.abs(snapX[frame] - snapX[prev]) <= COLUMN_EPSILON then
-            return snapY[frame] - (snapY[prev] + HeightUI(prev))
-        end
-    end
-    return nil
-end
-
--- Replay Blizzard's placement loop over the bags `keep` accepts, mirroring its
--- structure exactly -- including that the free-height accounting subtracts each
--- bag's height but not the spacing between stacked bags. Classic's loop
--- subtracts one more term per bag, VISIBLE_CONTAINER_SPACING, which is a
--- global there and absent on Mainline; it is read rather than hardcoded, and
--- it is not the stacked gap (CONTAINER_SPACING, 0 on Classic), so it cannot
--- be measured from the layout. Returns false if it would need more columns
--- than Blizzard used, which removing bags cannot cause but the replay checks.
-local function Reflow(frames, keep)
-    wipe(reflowX)
-    wipe(reflowY)
-
-    local column, prev = 1, nil
-    local free = S.geoFreeHeight
-    local bottom = geoColumns[1].bottom
-    local accounted = tonumber(VISIBLE_CONTAINER_SPACING) or 0
-
-    for i = 1, #frames do
-        local frame = frames[i]
-        if keep(frame) then
-            local height = HeightUI(frame)
-            if not prev then
-                reflowX[frame], reflowY[frame] = geoColumns[1].x, bottom
-            elseif free < height or IsCombined(prev) then
-                column = column + 1
-                if not geoColumns[column] then
-                    return false
-                end
-                free = S.geoFreeHeight
-                reflowX[frame], reflowY[frame] = geoColumns[column].x, bottom
-            else
-                reflowX[frame] = reflowX[prev]
-                reflowY[frame] = reflowY[prev] + HeightUI(prev) + S.geoSpacing
-            end
-            prev = frame
-            free = free - height - accounted * ScaleFactor(frame)
-        end
-    end
-
-    return true
-end
-
-local function KeepAll()
-    return true
-end
-
-local function KeepUnmoved(frame)
-    return not SavedFor(frame)
-end
-
--- Does replaying the placement with nothing removed reproduce Blizzard's own
--- output? If not, our reading of the layout is wrong and must not be used.
-local function ModelMatches(frames)
-    for i = 1, #frames do
-        local frame = frames[i]
-        if not reflowX[frame]
-            or math.abs(reflowX[frame] - snapX[frame]) > COLUMN_EPSILON
-            or math.abs(reflowY[frame] - snapY[frame]) > COLUMN_EPSILON then
-            return false
-        end
-    end
-    return true
-end
-
--- Re-measure the column geometry from a layout Blizzard just produced, and
--- confirm we can reproduce that layout before trusting the measurement.
-local function RemeasureGeometry(frames)
-    S.geoValid = false
-
-    BuildColumns(frames)
-    S.geoSpacing = MeasureSpacing(frames)
-    if not S.geoSpacing or #geoColumns == 0 then
-        return false   -- nothing stacked; nothing to compact either
-    end
-    S.geoFreeHeight = GetScreenHeight() - geoColumns[1].bottom
-
-    if not Reflow(frames, KeepAll) or not ModelMatches(frames) then
-        S.gapsUnavailable = true
-        return false
-    end
-
-    -- The model reproduces Blizzard's output again, so lift the stand-down: a
-    -- single bad reading -- another addon nudging a bag for a frame, a layout
-    -- caught mid-scale-change -- should not cost the feature for the rest of the
-    -- session. warnedAboutGaps deliberately stays set, so a layout that flaps
-    -- explains itself once rather than on every bag open.
-    S.gapsUnavailable = false
-
-    S.geoValid = true
-    return true
-end
 
 -- A bag window's height is ceil(slots / 4) rows, so it grows when the bag is
 -- upgraded -- and the same bag ID can be a different size on another character.
@@ -256,26 +89,16 @@ end
 -- Only the window just dropped ever moves. Nothing already parked shifts on its
 -- own; that is the rule the rest of the addon is built on, and it is why the
 -- search moves the one window the player still has hold of.
---
--- Both run inside the flush the drop triggers rather than in OnDragStop,
--- because the same drop also closes the hole the window left behind. The column
--- re-stacks in that pass, so the positions worth aligning against are the ones
--- the pass is about to produce -- not the ones still on screen while the mouse
--- button was down, which are a slot out.
 
 -- Where the placement loop at the end of Flush is about to put this frame, in
--- UIParent units. Shared with that loop so the two can never disagree.
-local function FinalPosition(frame, reflowed, reopening)
+-- UIParent units. Shared with that loop so the two can never disagree. Every
+-- frame in `order` has a saved position by the time this is called (the flush
+-- seeds any that lacked one first); the snapshot is only a fallback for a
+-- frame the seed could not write, such as one the addon stood down on.
+local function FinalPosition(frame)
     local saved = SavedFor(frame)
     if saved then
         return Clamp(frame, saved.x, RestoreY(frame, saved))
-    end
-    if reflowed and reflowX[frame] then
-        return Clamp(frame, reflowX[frame], reflowY[frame])
-    end
-    local slot = reopening and S.defaults[FrameKey(frame)]
-    if slot then
-        return slot.x, slot.y
     end
     return snapX[frame], snapY[frame]
 end
@@ -297,12 +120,12 @@ local function AddRect(frame, x, y)
     rect.w, rect.h = frame:GetWidth() * s, frame:GetHeight() * s
 end
 
-local function CollectRects(exclude, reflowed, reopening)
+local function CollectRects(exclude)
     rectCount = 0
     for i = 1, #order do
         local frame = order[i]
         if frame ~= exclude then
-            AddRect(frame, FinalPosition(frame, reflowed, reopening))
+            AddRect(frame, FinalPosition(frame))
         end
     end
 end
@@ -479,10 +302,10 @@ local function ClearOverlap(frame, x, y)
 end
 core.ClearOverlap = ClearOverlap
 
--- Settle the window just dropped against the layout this pass is about to
+-- Settle the window just dropped against the positions this pass is about to
 -- produce. Runs once, on the flush that drop triggered; from then on the saved
 -- position is the player's and is never revisited.
-local function SettleDrop(frame, reflowed, reopening)
+local function SettleDrop(frame)
     local saved = S.pos[FrameKey(frame)]
     if not saved or not Option("snap") then
         return
@@ -492,7 +315,7 @@ local function SettleDrop(frame, reflowed, reopening)
     -- clamps it for display without rewriting it. Every alignment offered above
     -- is to an on-screen edge, and the clearing pass rejects any candidate that
     -- would put the window out of reach, so neither introduces one.
-    CollectRects(frame, reflowed, reopening)
+    CollectRects(frame)
     saved.x, saved.y = ClearOverlap(frame, SnapPosition(frame, saved.x, saved.y))
 end
 
@@ -503,7 +326,7 @@ end
 -- Returns true when the work is done, false to retry on the next frame.
 local function Flush()
     if not SelectContext() then
-        -- The layout hook is installed at load, so a layout pass can flag one
+        -- The layout hook is installed at login, so a layout pass can flag one
         -- of these before ADDON_LOADED has built the database. Drop the flag
         -- with the flush it belonged to rather than letting it apply to a
         -- later one, for the same reason the retry give-up does.
@@ -528,25 +351,20 @@ local function Flush()
     wipe(snapX)
     wipe(snapY)
 
-    local incomplete, anyMoved, anyStandby = false, false, false
+    local incomplete = false
 
     for _, frame in ipairs(Containers()) do
         -- A frame being dragged is following the cursor, and a layout pass can
         -- fire mid-drag: clicking a vendor or the bank while holding a bag runs
         -- OpenAllBagsMatchingContext. Its rect is then wherever the mouse
         -- happens to be, so it must not be snapshotted -- recording that as
-        -- Blizzard's own slot breaks reset for the bag. The drag updater owns
+        -- Blizzard's own slot breaks a reset for the bag. The drag updater owns
         -- that window's position until it is dropped; the flush leaves it be.
         if frame:IsShown() and frame ~= dragging then
             local x, y = ReadPos(frame)
             if x then
                 order[#order + 1] = frame
                 snapX[frame], snapY[frame] = x, y
-                if SavedFor(frame) then
-                    anyMoved = true
-                elseif frame.moveMyBagsKuro ~= "attached" then
-                    anyStandby = true
-                end
             else
                 -- Blizzard's layout pass is still in flight. Retry rather than
                 -- snapshotting a rect that does not exist yet.
@@ -559,15 +377,14 @@ local function Flush()
         return false
     end
 
-    -- A saved position is the player arranging the windows, which is the same
-    -- ask as picking one up: from here on the windows are layered. Re-asserted
-    -- on every pass rather than only when the order changes, because Blizzard
-    -- raises each window to the top of the strata as it generates it, which
-    -- undoes the band on every bag open.
+    -- Every bag is the addon's to place, which is the same ask as picking one
+    -- up: the windows are layered. Re-asserted on every pass rather than only
+    -- when the order changes, because Blizzard raises each window to the top
+    -- of the strata as it generates it, which undoes the band on every open.
     -- Kuro: hook SetFrameLevel on every container before the band touches any
     -- of them, so the trace sees our own calls as well as Blizzard's.
     core.TraceAttach()
-    if Option("layers") and (S.layered or anyMoved) then
+    if Option("layers") and #order > 0 then
         EngageLayers()
         ApplyLevels()
     end
@@ -576,43 +393,17 @@ local function Flush()
     -- each time it generates the window, and this is the first pass after.
     SeatItems()
 
-    -- Remember where Blizzard wants each bag, so a reset can put it back
-    -- without calling UpdateContainerFrameAnchors() from tainted code. After a
-    -- Blizzard layout pass every snapshot is Blizzard's; otherwise only the
-    -- bags we are not overriding are still sitting where Blizzard left them.
+    -- Remember where Blizzard wants each bag: the seed for a bag with no
+    -- position yet, and where "Reset to Blizzard's slot" sends one. Only a
+    -- pass following Blizzard's own layout may refresh it; on any other pass
+    -- the bags are sitting where *we* put them.
     local fromBlizzard = S.blizzardLaidOut
     S.blizzardLaidOut = false
-
-    -- Mid-drag, do the one thing that cannot wait -- re-anchoring the other
-    -- windows to UIParent, so the bag being dragged cannot tow its followers --
-    -- and hold every cached reading as it is: the remembered slots, the column
-    -- geometry, and whether a hole is currently closed. The drop brings its own
-    -- Request(), which is the pass that gets to act on all of it. The flag is
-    -- still consumed above: this *is* the flush that layout pass asked for.
-    if dragging then
-        if anyMoved then
-            for i = 1, #order do
-                local frame = order[i]
-                local saved = SavedFor(frame)
-                if saved then
-                    Place(frame, Clamp(frame, saved.x, RestoreY(frame, saved)))
-                else
-                    Place(frame, snapX[frame], snapY[frame])
-                end
-            end
-        end
-        return true
-    end
-
-    local defaults = S.defaults
-    for i = 1, #order do
-        local frame = order[i]
-        local key = FrameKey(frame)
-        -- An unmoved bag is usually sitting where *we* put it after compacting,
-        -- not where Blizzard did, so only a pass following Blizzard's own layout
-        -- may refresh the remembered slot. The exception is when compacting is
-        -- off entirely, where an unmoved bag is on Blizzard's slot by definition.
-        if fromBlizzard or (S.gapsUnavailable and not SavedFor(frame)) then
+    if fromBlizzard then
+        local defaults = S.defaults
+        for i = 1, #order do
+            local frame = order[i]
+            local key = FrameKey(frame)
             local d = defaults[key]
             if not d then
                 d = {}
@@ -625,66 +416,46 @@ local function Flush()
         end
     end
 
-    -- Re-measured on every layout pass, not just when something is moved: the
-    -- first drag has to be able to close the hole it just made, and by then
-    -- Blizzard's gapped layout is no longer on screen to measure. Writes only to
-    -- the reflow tables, so it moves nothing on its own.
-    --
-    -- Deliberately re-measured even while standing down, so that a stand-down
-    -- can be lifted again -- see RemeasureGeometry. fromBlizzard implies the
-    -- anchor hook exists, so the no-layout-function case never reaches this.
-    if fromBlizzard and #order > 1 then
-        RemeasureGeometry(order)
+    -- Mid-drag, do the one thing that cannot wait -- re-anchoring the other
+    -- windows to UIParent, so the bag being dragged cannot tow its followers --
+    -- and hold every cached reading as it is. The drop brings its own
+    -- Request(), which is the pass that gets to act on all of it.
+    if dragging then
+        for i = 1, #order do
+            local frame = order[i]
+            Place(frame, FinalPosition(frame))
+        end
+        return true
     end
 
-    -- Re-stacked from the geometry measured at the last layout pass, which is
-    -- what lets a drop close the hole immediately instead of waiting for the
-    -- next bag open. A window we stood down on is not ours to move, and the
-    -- column cannot be re-stacked around one that has to stay put, so
-    -- compacting sits this out entirely while any such window is open.
-    local reflowed = Option("compact") and anyMoved and S.geoValid and not anyStandby and #order > 1
-        and Reflow(order, KeepUnmoved)
+    -- A bag shown with no position of its own takes one from where it is now,
+    -- which after a Blizzard layout pass is Blizzard's slot -- and otherwise
+    -- is wherever the last pass left it, which is the same place. Seed is a
+    -- no-op for a window the addon stood down on.
+    for i = 1, #order do
+        local frame = order[i]
+        if not SavedFor(frame) then
+            Seed(frame, snapX[frame], snapY[frame])
+        end
+    end
 
-    -- A hole we had closed has to re-open whenever we are not closing one this
-    -- pass, not only when the last moved bag was put back: the geometry behind
-    -- the re-stack also goes stale under a scale or resolution change, and
-    -- leaving the flag set would strand the column compacted with nothing moved
-    -- to justify it. The snapshot cannot re-open it -- that holds the compacted
-    -- positions the bags are still sitting on -- so the remembered slots, which
-    -- are the gaps the bags came out of, are what the placement loop uses.
-    local reopening = S.compacted and not reflowed
-    S.compacted = reflowed and true or false
-
-    -- Settle a just-dropped window against everything above, then forget the
+    -- Settle a just-dropped window against everything else, then forget the
     -- drop: this is the one pass that is allowed to move it. Cleared even when
     -- the window is no longer eligible -- closed between the drop and this pass,
     -- or reset out from under it -- so a stale marker cannot move a later drop.
     local drop = S.droppedFrame
     S.droppedFrame = nil
     if drop and snapX[drop] and SavedFor(drop) then
-        SettleDrop(drop, reflowed, reopening)
+        SettleDrop(drop)
     end
 
-    -- Nothing the user has moved is on screen: leave Blizzard's layout, and its
-    -- anchor chain, completely untouched. The one exception is a column of ours
-    -- still closed, which has to re-open before we stand down.
-    if not anyMoved and not reopening then
-        return true
-    end
-
-    -- Explain the hole once, the first time it matters, rather than on every
-    -- bag open for someone who never drags anything -- or who turned
-    -- compacting off and is not expecting it.
-    if S.gapsUnavailable and not S.warnedAboutGaps and Option("compact") then
-        S.warnedAboutGaps = true
-        Print(L["this client's bag layout is not one this addon can re-stack, so the column is left as Blizzard draws it. Dragging still works."])
-    end
-
-    -- Re-anchoring every shown bag to UIParent breaks the bag-to-bag chain, so
-    -- a moved bag does not drag its followers along with it.
+    -- Place every bag. Re-anchoring each to UIParent breaks Blizzard's
+    -- bag-to-bag chain, so no bag can tow another, and a later Blizzard layout
+    -- pass (which re-anchors them to each other again) is undone by the flush
+    -- that pass triggers.
     for i = 1, #order do
         local frame = order[i]
-        Place(frame, FinalPosition(frame, reflowed, reopening))
+        Place(frame, FinalPosition(frame))
     end
 
     return true
@@ -729,8 +500,7 @@ S.flusher:SetScript("OnUpdate", function(self, elapsed)
         -- only clears it once it gets past the retry check, so leaving it set
         -- here would make the *next* flush -- typically one a drag triggered --
         -- believe it follows a Blizzard layout pass, and record the position the
-        -- bag was just dropped on as Blizzard's own slot. Reset would then put
-        -- that bag back where the player dropped it.
+        -- bag was just dropped on as Blizzard's own slot.
         --
         -- The pending drop goes with it. Settling belongs to the flush the drop
         -- asked for; carrying the marker into some later pass would shuffle a

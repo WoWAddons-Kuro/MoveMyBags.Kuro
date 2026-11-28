@@ -114,7 +114,7 @@ local function CreateOptions()
     title:SetPoint("TOPLEFT", 16, -16); title:SetText("MoveMyBags.Kuro")
     local sub = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6); sub:SetWidth(560); sub:SetJustifyH("LEFT")
-    sub:SetText(L["Drag World of Warcraft's bag windows anywhere -- the separate ones and the combined one -- and they stay there. Positions are kept per Edit Mode layout. Drag a window by its frame, Shift-drag its title bar or bag icon, Shift-right-click one to put it back. Windows are locked by default: arrange them in Edit Mode, or untick the lock to drag them directly."])
+    sub:SetText(L["Drag World of Warcraft's bag windows anywhere -- the separate ones and the combined one -- and they stay there. Every bag has its own position, kept per Edit Mode layout; the first time a bag is opened it takes Blizzard's spot and is yours from then on. Drag a window by its frame, its title bar or its bag icon (hold Shift on the icon where it opens a menu), or arrange them in Edit Mode."])
 
     local BOX_W, PAD = 580, 10
     local last, lastDy = sub, -14
@@ -213,9 +213,6 @@ local function CreateOptions()
     Behaviour("snap", L["Windows magnetize together while dragging (when unlocked)"],
         L["A window you drag clicks flush against its neighbours and slides around them instead of over them. "
             .. "Off, it goes exactly where the cursor puts it."], -10)
-    Behaviour("compact", L["Close the hole a moved bag leaves"],
-        L["The column closes up around a bag you drag out of it, and re-opens when you put it back. "
-            .. "Off, Blizzard's column is left exactly as it is."])
     Behaviour("layers", L["Keep the window you are using in front"],
         L["Each window sits on its own layer, and the one you pick up or click comes to the front. "
             .. "Off, the windows are drawn in whatever order the client has them."])
@@ -226,6 +223,9 @@ local function CreateOptions()
     Behaviour("editmode", L["Show the bag windows in Edit Mode"],
         L["A placeholder for each bag appears in Edit Mode, at the bag's position, and can be dragged like any other "
             .. "part of the UI. Off, Edit Mode leaves the bags alone."])
+    Behaviour("openall", L["Open and close all bags together"],
+        L["Opening any bag opens them all, and closing any bag closes them all, so a bag parked across the screen "
+            .. "is never left behind. Off, each bag opens and closes on its own, as Blizzard has it."])
     bh:Finish()
 
     -- Reset ----------------------------------------------------------------------
@@ -326,8 +326,8 @@ function MoveMyBagsKuro_OnCompartmentEnter(_, button)
         GameTooltip:AddLine(api.IsLocked() and L["Windows are locked"] or L["Windows are unlocked"], 1, 1, 1)
     end
     GameTooltip:AddLine(L["Left-click: options. Right-click: lock or unlock."], 0.8, 0.8, 0.8, true)
-    GameTooltip:AddLine(L["Drag a window by its frame to move it, or Shift-drag its title bar. "
-        .. "Shift-right-click a window to put it back."], 0.8, 0.8, 0.8, true)
+    GameTooltip:AddLine(L["Drag a window by its frame, its title bar or its bag icon to move it. "
+        .. "Put one back from Edit Mode, or all of them from the options."], 0.8, 0.8, 0.8, true)
     GameTooltip:Show()
 end
 
