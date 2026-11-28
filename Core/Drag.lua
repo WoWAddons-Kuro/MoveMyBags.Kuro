@@ -304,8 +304,24 @@ end
 -- one press there the menu leaves alone. The window body needs no modifier.
 -- Item buttons are never hooked; they are the part of a bag window closest to
 -- Blizzard's secure path.
-local function TitleDragStart(frame)
-    if not IsShiftKeyDown() then
+--
+-- Classic is different: its PortraitButton has only a tooltip, and its title
+-- bar is a separate ClickableTitleFrame button with no scripts at all, which
+-- still swallows the press. Neither opens a menu, so neither needs Shift --
+-- a plain drag from either moves the window, as the README promises. The
+-- Shift rule is therefore tied to the button having a press handler of its
+-- own (a menu to protect), read once per button when it is hooked.
+local function HasPressHandler(button)
+    local ok, down = pcall(button.GetScript, button, "OnMouseDown")
+    if ok and down ~= nil then
+        return true
+    end
+    local okc, click = pcall(button.GetScript, button, "OnClick")
+    return okc and click ~= nil
+end
+
+local function TitleDragStart(frame, needsShift)
+    if needsShift and not IsShiftKeyDown() then
         return
     end
     OnDragStart(frame)
@@ -322,12 +338,13 @@ local function TitleDragStop(frame)
 end
 
 local function HookTitleButton(button, frame)
+    local needsShift = HasPressHandler(button)
     button:RegisterForDrag("LeftButton")
     button:HookScript("OnMouseDown", Guarded(function()
         Raise(frame)
     end))
     button:HookScript("OnDragStart", Guarded(function()
-        TitleDragStart(frame)
+        TitleDragStart(frame, needsShift)
     end))
     button:HookScript("OnDragStop", Guarded(function()
         TitleDragStop(frame)
@@ -351,6 +368,10 @@ local function HookChildButtons(frame)
 
     if frame.PortraitButton then
         HookTitleButton(frame.PortraitButton, frame)
+    end
+    -- Classic's title bar button (see above). Absent on Mainline.
+    if frame.ClickableTitleFrame then
+        HookTitleButton(frame.ClickableTitleFrame, frame)
     end
 end
 
