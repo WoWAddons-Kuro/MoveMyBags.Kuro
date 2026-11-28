@@ -119,9 +119,8 @@ to be open follows it live. Its dialog has *Put back*, which clears the bag's
 position, and the usual *Reset Position*. Edit Mode arranges the field: the
 bank and merchant arrangements are left alone.
 
-A bag the addon has never seen — never opened this session and never moved —
-has no placeholder, because there is nothing to show for it. Open your bags
-once and they all appear.
+Entering Edit Mode before the bags have been opened this session flashes them
+open and shut once, so the addon learns where Blizzard puts them.
 
 Each Edit Mode layout keeps its own bag arrangement; see *Layout profiles*
 below.

@@ -35,10 +35,12 @@
 # API that Options and EditMode read. Bindings.xml is picked up by the client
 # by name and is not listed here. The libraries ship unmodified under Libs/
 # (see Libs/LibEditMode/VENDORED.txt). LibEditMode hooks Edit Mode's frames
-# the moment it loads, so it is gated to the game types its own TOC supports,
+# the moment it loads, so it is gated to the game types with Edit Mode: its own
+# TOC's list plus classic (Classic Era 1.15 has Edit Mode; the library's author
+# just does not list it -- owner-verified 2026-11-28),
 # and EditMode.lua reports it absent everywhere else.
 Libs\LibStub\LibStub.lua
-Libs\LibEditMode\embed.xml [AllowLoadGameType mainline, standard, camelot, tbc, mists]
+Libs\LibEditMode\embed.xml [AllowLoadGameType mainline, standard, classic, camelot, tbc, mists]
 Locales.lua
 Core\Util.lua
 Core\LayoutProfile.lua

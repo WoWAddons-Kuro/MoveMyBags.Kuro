@@ -150,11 +150,53 @@ Refresh = function()
     end
 end
 
+-- Blizzard's slot for a bag is only known once Blizzard has laid its window
+-- out, which is the first time the bags are opened. Entering Edit Mode before
+-- that (a fresh character, a fresh login) would show no placeholders at all,
+-- so if the addon has seen no bag anywhere the bags are opened and closed
+-- once here to make Blizzard lay them out. The flush that records the slots
+-- is an OnUpdate on a later frame and only snapshots windows that are still
+-- shown, so the bags must stay open across it: closing them in the same
+-- frame they were opened records nothing (seen on Era, 2026-11-28). Out of
+-- combat by construction: Edit Mode cannot be entered in combat.
+local SEED_OPEN_SECONDS = 0.2    -- long enough for the flush and any retry it needs
+local SEED_REFRESH_SECONDS = 0.3
+local seeded = false   -- once per session is plenty; the slots persist
+
+local function AnyGeometry()
+    for _, key in ipairs(api.BagKeys()) do
+        if Geometry(key) then
+            return true
+        end
+    end
+    return false
+end
+
+local function SeedDefaults()
+    if seeded or AnyGeometry() or type(OpenAllBags) ~= "function" or type(CloseAllBags) ~= "function" then
+        return false
+    end
+    seeded = true
+    OpenAllBags()
+    C_Timer.After(SEED_OPEN_SECONDS, function()
+        if type(CloseAllBags) == "function" then
+            CloseAllBags()
+        end
+    end)
+    C_Timer.After(SEED_REFRESH_SECONDS, function()
+        if shown then
+            Refresh()
+        end
+    end)
+    return true
+end
+
 local function OnEnter()
     if not Enabled() then
         return
     end
     shown = true
+    SeedDefaults()
     Refresh()
 end
 
@@ -187,8 +229,19 @@ ns.EditModeStatus = function()
     if not api.Option("editmode") then
         return "off"
     end
+    -- How many bags have a slot or position to stand in for, and how many
+    -- placeholders are up: the two numbers a missing card comes down to.
+    local keys, withGeo, visible = 0, 0, 0
+    for _, key in ipairs(api.BagKeys()) do
+        keys = keys + 1
+        if Geometry(key) then withGeo = withGeo + 1 end
+    end
+    for _, frame in pairs(placeholders) do
+        if frame:IsShown() then visible = visible + 1 end
+    end
     return "integrated via LibEditMode" .. (lib.hookVersion and (" (minor " .. tostring(lib.hookVersion) .. ")") or "")
         .. (shown and "; editing now" or "")
+        .. string.format("; %d of %d bags placeable, %d placeholders shown", withGeo, keys, visible)
 end
 
 -- A change made elsewhere while Edit Mode is open -- a layout load from the
