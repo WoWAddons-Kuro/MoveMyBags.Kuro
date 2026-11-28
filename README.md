@@ -54,7 +54,7 @@ The options page (Escape → Options → AddOns → MoveMyBags.Kuro, or
 | Enable MoveMyBags.Kuro | on | The addon hooks nothing; Blizzard's windows are untouched. Positions are kept. Takes effect after a reload, which the page offers |
 | Lock bag windows | on | Windows can be dragged directly; on, arrange them in Edit Mode |
 | Use combined bags (Blizzard setting) — WoW Forever only | Blizzard's | A mirror of the game's own `combinedBags` setting, so both bag modes are a tick away from where their positions live |
-| Connect windows while dragging | on | A dragged window goes exactly where the cursor puts it, overlaps and all |
+| Windows magnetize together while dragging (when unlocked) | on | A dragged window goes exactly where the cursor puts it, overlaps and all |
 | Close the hole a moved bag leaves | on | Blizzard's column is left exactly as it draws it |
 | Keep the window you are using in front | on | Windows are drawn in whatever order the client has them |
 | Separate arrangements at the bank and at a merchant | on | One arrangement is used everywhere |

@@ -210,7 +210,7 @@ local function CreateOptions()
             function() return api.Option(key) end,
             function(v) MoveMyBagsKuroDB[key] = v; api.Request() end), 26, dy)
     end
-    Behaviour("snap", L["Connect windows while dragging"],
+    Behaviour("snap", L["Windows magnetize together while dragging (when unlocked)"],
         L["A window you drag clicks flush against its neighbours and slides around them instead of over them. "
             .. "Off, it goes exactly where the cursor puts it."], -10)
     Behaviour("compact", L["Close the hole a moved bag leaves"],
