@@ -25,8 +25,21 @@ local Option = core.Option
 
 local pending = false    -- a follow-up is already queued for this frame
 
+-- The bank and a merchant open every bag themselves (BANKFRAME_OPENED /
+-- MERCHANT_SHOW -> OpenAllBags), so there is nothing here to add while
+-- either is up -- and calling OpenBag/CloseBag from addon code during the
+-- bank's own open/close sequence is the one place this file could taint a
+-- secure frame. A blank, unclickable bank window on Forever (owner,
+-- 2026-11-28, not reproduced) has exactly that signature, so these hooks
+-- stand aside whenever either frame is shown.
+local function SecureBagOwnerShown()
+    local bank, merchant = _G.BankFrame, _G.MerchantFrame
+    return (bank and bank.IsShown and bank:IsShown())
+        or (merchant and merchant.IsShown and merchant:IsShown()) or false
+end
+
 local function Active()
-    if not core.Enabled() or S.standDown or S.broken or not Option("openall") then
+    if not core.Enabled() or S.standDown or S.broken or not Option("openall") or SecureBagOwnerShown() then
         return false
     end
     -- Mainline combined mode: one window, nothing to keep together.
